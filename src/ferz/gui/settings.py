@@ -194,6 +194,27 @@ class Orientation(enum.Enum):
 BOARD_THEME_KEYS: Final = ("meadow", "walnut", "slate")  # keys of theme.BOARD_THEMES
 
 
+class MoveAnimation(enum.Enum):
+    """How pieces travel to their new squares. OFF also suits anyone who prefers no motion."""
+
+    OFF = "off"
+    FAST = "fast"
+    NORMAL = "normal"
+    SLOW = "slow"
+
+    @property
+    def duration_ms(self) -> int:
+        return _ANIMATION_MS[self]
+
+
+_ANIMATION_MS: Final = {
+    MoveAnimation.OFF: 0,
+    MoveAnimation.FAST: 110,
+    MoveAnimation.NORMAL: 180,
+    MoveAnimation.SLOW: 300,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class AppearanceSettings:
     board_theme: str = "meadow"
@@ -202,6 +223,7 @@ class AppearanceSettings:
     highlight_last_move: bool = True
     highlight_check: bool = True
     orientation: Orientation = Orientation.PLAYER
+    move_animation: MoveAnimation = MoveAnimation.NORMAL
 
     def __post_init__(self) -> None:
         if self.board_theme not in BOARD_THEME_KEYS:

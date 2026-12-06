@@ -15,7 +15,7 @@ from ferz import Position
 from ferz.core.constants import SQUARE_NAMES
 from ferz.gui import theme
 from ferz.gui.widgets.board import BoardState, BoardWidget
-from tests.gui.conftest import process_events
+from tests.gui.conftest import process_events, wait_until
 
 LEFT = Qt.MouseButton.LeftButton
 NO_MOD = Qt.KeyboardModifier.NoModifier
@@ -275,3 +275,83 @@ def test_promotion_can_be_cancelled(board: BoardWidget) -> None:
     QTest.mouseClick(board, LEFT, NO_MOD, board.square_center(sq("h1")))  # outside chooser
     assert not promoting(board)
     assert emitted == []
+
+
+# ------------------------------------------------------------------------------- animation
+
+
+def play(board: BoardWidget, fen: str | None, move: str) -> None:
+    """Show the position after ``move`` the way the main window does (with its last move)."""
+    position = Position(fen) if fen else Position()
+    position.push_uci(move)
+    last = (sq(move[:2]), sq(move[2:4]))
+    board.set_state(BoardState.from_position(position, interactive=True, last_move=last))
+
+
+def animating(board: BoardWidget) -> bool:
+    return board.animating
+
+
+def test_moves_slide_and_land(board: BoardWidget) -> None:
+    board.animation_ms = 5000  # slow enough to look at the first frame
+    board.highlight_last_move = False  # compare against the plain square colour
+    light = QColor(theme.BOARD_THEMES["meadow"].light)  # e4 is a light square
+    play(board, None, "e2e4")
+    assert animating(board)
+    # The pawn is still near e2: the target square shows its own colour, not the pawn.
+    assert pixel(board, board.square_center(sq("e4"))) == light
+    assert board.state.pieces[sq("e4")]  # ... although the state is already the new one
+    board.finish_animation()
+    assert not animating(board)
+    assert pixel(board, board.square_center(sq("e4"))) != light
+
+
+def test_animation_finishes_by_itself(board: BoardWidget) -> None:
+    board.animation_ms = 60
+    play(board, None, "g1f3")
+    assert animating(board)
+    wait_until(lambda: not animating(board), timeout=2.0)
+
+
+def test_animation_can_be_switched_off(board: BoardWidget) -> None:
+    board.animation_ms = 0
+    play(board, None, "e2e4")
+    assert not animating(board)
+
+
+def test_dropped_piece_does_not_slide_again(board: BoardWidget) -> None:
+    emitted = interactive(board)
+    drag(board, board.square_center(sq("e2")), board.square_center(sq("e4")))
+    assert emitted == ["e2e4"]
+    play(board, None, "e2e4")
+    assert not animating(board)
+    # The engine's reply (not dropped by the user) slides.
+    position = Position()
+    position.push_uci("e2e4")
+    play(board, position.fen(), "e7e5")
+    assert animating(board)
+
+
+def test_castling_by_drag_still_slides_the_rook(board: BoardWidget) -> None:
+    fen = "4k3/8/8/8/8/8/8/4K2R w K - 0 1"
+    emitted = interactive(board, fen)
+    drag(board, board.square_center(sq("e1")), board.square_center(sq("g1")))
+    assert emitted == ["e1g1"]
+    play(board, fen, "e1g1")
+    assert animating(board)
+    assert {(m.origin, m.target) for m in board._motions} == {(sq("h1"), sq("f1"))}
+
+
+def test_clicking_finishes_the_animation(board: BoardWidget) -> None:
+    board.animation_ms = 5000
+    play(board, None, "e2e4")
+    assert animating(board)
+    click(board, "d7")
+    assert not animating(board)
+
+
+def test_flipping_finishes_the_animation(board: BoardWidget) -> None:
+    board.animation_ms = 5000
+    play(board, None, "e2e4")
+    board.set_flipped(True)
+    assert not animating(board)

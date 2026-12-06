@@ -257,8 +257,8 @@ appears only on multi-core machines. Pinned to one core it vanished. Two fixes w
   `Engine.set_config()` (applied under the engine lock, between searches; tested). Move
   ratings always use all features, so they stay comparable.
 - **Not exposed:** UCI `mate` limit and infinite search (no meaningful use in a game against
-  the engine), piece themes (one original set), sounds and piece animation (not implemented;
-  settings that do nothing are not shown).
+  the engine), piece themes (one original set), sounds (not implemented; settings that do
+  nothing are not shown). Piece animation was added in Phase 15 (D24).
 
 ## D23. Game clocks: monotonic, deferred changes, no refunds on undo
 - **Time source:** `time.monotonic` in `GameClock`, injectable for tests, so it does not depend
@@ -273,3 +273,31 @@ appears only on multi-core machines. Pinned to one core it vanished. Two fixes w
   cooperation are scored as a win, unlike FIDE 6.9.
 - **Not implemented:** delay (Bronstein/US) time controls, separate time controls per player,
   pausing.
+
+## D24. Piece animation: diff-based slides, and engine work waits for them
+- **What slides:** the board widget plans the slides from the difference between the
+  position it shows and the next one (`gui/motion.py`, no Qt). It does not need to know
+  whether the change was a move, an undo or a step through the history.
+  - Castling moves both pieces. A promoting pawn travels as a pawn. A captured piece fades
+    out under the arriving piece.
+  - The move just played resolves ambiguous pairings.
+  - Changes of more than four pieces (a new game, a jump to the start) are not animated.
+- **Nothing is delayed for the user:** the new state (pieces, legal moves) applies at once.
+  Only the drawing of the travelling pieces lags.
+  - Clicking finishes the slide immediately, so the user always acts on the board they see.
+  - A piece dropped by drag-and-drop does not slide again.
+  - "Instant" in Settings turns the animation off, for anyone who prefers no motion.
+- **The GIL:** a pure-Python search holds the GIL. Measured (BENCHMARKS §10), animations got
+  2–3 frames per slide with gaps of up to half a second. Two measures fix it:
+  1. `sys.setswitchinterval(0.001)` in `ferz gui` only. It costs the engine about 3 % when
+     the GUI is idle, nothing measurable while dragging, and about 22 % only while the window
+     is resized during a search. The UCI and terminal modes are unaffected.
+  2. The runner does not *start* a job while a slide plays (`SearchRunner.defer_starts`),
+     and starts analysis only after the slide of the engine's move (`settle_s`).
+     - A running job is never paused, so analysis preemption (D21) is unchanged.
+     - In a clock game the engine's search is never held back (its time is running); only
+       analysis waits.
+  - Together they give about 12 frames per 180 ms slide, with a p95 gap of about 35 ms, and
+    engine replies are no slower.
+- **Rejected:** animating on a separate thread or in QML (widgets must stay on the GUI
+  thread; D17); lowering the switch interval further (§8).

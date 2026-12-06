@@ -96,6 +96,10 @@ def run_gui(options: LaunchOptions | None = None) -> int:
 
     from ferz.gui.main_window import MainWindow
 
+    # Hand the GIL back to the GUI thread after 1 ms instead of 5 ms while the engine thread
+    # searches: animations get several times more frames and engine replies are not slower
+    # (measured in docs/BENCHMARKS.md, decision D24). Only the GUI process is affected.
+    sys.setswitchinterval(0.001)
     app = create_application()
     assert isinstance(app, QApplication)
     window = MainWindow(options or LaunchOptions())

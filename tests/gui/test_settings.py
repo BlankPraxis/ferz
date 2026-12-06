@@ -22,6 +22,7 @@ from ferz.gui.controller import GameController
 from ferz.gui.dialogs.settings_dialog import SettingsDialog
 from ferz.gui.main_window import MainWindow
 from ferz.gui.preferences_store import KEY, PreferenceStore
+from ferz.gui.runner import Priority
 from ferz.gui.session import EndReason
 from ferz.gui.settings import (
     BOARD_THEME_KEYS,
@@ -29,6 +30,7 @@ from ferz.gui.settings import (
     AppearanceSettings,
     EngineSettings,
     GameSetup,
+    MoveAnimation,
     Orientation,
     Preferences,
     SearchMode,
@@ -175,7 +177,9 @@ def test_board_theme_keys_match_the_themes() -> None:
 
 def test_dialog_shows_and_returns_the_preferences(qapp: QApplication) -> None:
     custom = Preferences(
-        AppearanceSettings("slate", False, True, False, True, Orientation.WHITE),
+        AppearanceSettings(
+            "slate", False, True, False, True, Orientation.WHITE, MoveAnimation.SLOW
+        ),
         EngineSettings(
             mode=SearchMode.CLOCK,
             nodes=12_000,
@@ -270,13 +274,16 @@ def test_appearance_and_display_apply_immediately(qapp: QApplication) -> None:
         game_id = w.controller.session.game_id
         prefs = replace(
             w.current_preferences(),
-            appearance=AppearanceSettings("slate", False, False, False, False, Orientation.PLAYER),
+            appearance=AppearanceSettings(
+                "slate", False, False, False, False, Orientation.PLAYER, MoveAnimation.OFF
+            ),
             analysis=AnalysisSettings(show_eval_bar=False, show_ratings=False),
         )
         assert w.apply_preferences(prefs) == "Applied and saved."
         board = w.board
         assert not (board.show_coordinates or board.show_legal_moves)
         assert not (board.highlight_last_move or board.highlight_check)
+        assert board.animation_ms == 0
         assert w.eval_bar.isHidden() and w.review_panel.isHidden()
         assert w.controller.session.game_id == game_id  # the game was not reset
     finally:
@@ -419,5 +426,42 @@ def test_window_shows_both_clocks(qapp: QApplication) -> None:
         start = time.monotonic()
         wait_until(lambda: human.clock.text() == "0:59", timeout=3)
         assert time.monotonic() - start < 2.5
+    finally:
+        w.close()
+
+
+@pytest.mark.parametrize("clock", [False, True])
+def test_move_animation_holds_engine_work_back(qapp: QApplication, clock: bool) -> None:
+    store().save(Preferences(engine=CLOCK if clock else FAST, analysis=OFF))
+    w = MainWindow(LaunchOptions())
+    w.confirmations = False
+    w.show()
+    try:
+        process_events(0.05)
+        runner = w.controller.runner
+        assert runner.settle_s == pytest.approx(0.22)  # normal speed (180 ms) plus margin
+        calls: list[tuple[float, Priority]] = []
+
+        def record(seconds: float, priority: Priority = Priority.GAMEPLAY) -> None:
+            calls.append((seconds, priority))
+
+        runner.defer_starts = record  # type: ignore[method-assign]
+        assert w.controller.human_move("e2e4")
+        assert w.board.animating
+        # With a clock the engine's time runs, so only analysis may wait for the slide.
+        assert calls == [(0.18, Priority.ANALYSIS if clock else Priority.GAMEPLAY)]
+    finally:
+        w.close()
+
+
+def test_no_animation_means_no_pause(qapp: QApplication) -> None:
+    off = AppearanceSettings(move_animation=MoveAnimation.OFF)
+    store().save(Preferences(appearance=off, engine=FAST, analysis=OFF))
+    w = MainWindow(LaunchOptions())
+    w.show()
+    try:
+        assert w.controller.runner.settle_s == 0
+        assert w.controller.human_move("e2e4")
+        assert not w.board.animating
     finally:
         w.close()

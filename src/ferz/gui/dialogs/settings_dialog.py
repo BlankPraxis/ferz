@@ -49,6 +49,7 @@ from ferz.gui.settings import (
     AnalysisSettings,
     AppearanceSettings,
     EngineSettings,
+    MoveAnimation,
     Orientation,
     Preferences,
     SearchMode,
@@ -61,6 +62,13 @@ MODE_LABELS: Final = {
     SearchMode.MOVETIME: "Time per move",
     SearchMode.NODES: "Node count",
     SearchMode.CLOCK: "Game clock (both players)",
+}
+
+ANIMATION_LABELS: Final = {
+    MoveAnimation.OFF: "Instant (no animation)",
+    MoveAnimation.FAST: "Fast slide",
+    MoveAnimation.NORMAL: "Normal slide",
+    MoveAnimation.SLOW: "Slow slide",
 }
 
 FEATURE_LABELS: Final = {
@@ -148,6 +156,10 @@ class SettingsDialog(QDialog):
         self.orientation.addItem("Your colour at the bottom", Orientation.PLAYER)
         self.orientation.addItem("White at the bottom", Orientation.WHITE)
         form.addRow("Orientation", self.orientation)
+        self.move_animation = QComboBox()
+        for speed, text in ANIMATION_LABELS.items():
+            self.move_animation.addItem(text, speed)
+        form.addRow("Piece movement", self.move_animation)
         self.show_coordinates = QCheckBox("Show coordinates")
         self.show_legal_moves = QCheckBox("Show legal moves of the selected piece")
         self.highlight_last_move = QCheckBox("Highlight the last move")
@@ -293,6 +305,7 @@ class SettingsDialog(QDialog):
         a, e, n = preferences.appearance, preferences.engine, preferences.analysis
         self.board_theme.setCurrentIndex(self.board_theme.findData(a.board_theme))
         self.orientation.setCurrentIndex(self.orientation.findData(a.orientation))
+        self.move_animation.setCurrentIndex(self.move_animation.findData(a.move_animation))
         self.show_coordinates.setChecked(a.show_coordinates)
         self.show_legal_moves.setChecked(a.show_legal_moves)
         self.highlight_last_move.setChecked(a.highlight_last_move)
@@ -337,6 +350,7 @@ class SettingsDialog(QDialog):
             highlight_last_move=self.highlight_last_move.isChecked(),
             highlight_check=self.highlight_check.isChecked(),
             orientation=self.orientation.currentData(),
+            move_animation=self.move_animation.currentData(),
         )
         features = replace(
             SearchConfig(), **{name: box.isChecked() for name, box in self.features.items()}

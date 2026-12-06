@@ -182,12 +182,51 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
 - Bug found by tests and fixed: hiding the evaluation bar did not take effect, because the
   appearance was applied before the analysis settings.
 
+### Phase 15 (polish and performance): done (2026-12-06)
+- Piece animation (D24):
+  - `gui/motion.py` (no Qt) plans slides from the difference between two positions: castling,
+    promotion (travels as a pawn), captures (fade out), undo and history steps; no plan for
+    jumps of more than four pieces;
+  - the board draws pieces in flight over its cached base layer; clicking finishes a slide;
+    dropped pieces do not slide again;
+  - setting: Board > Piece movement (Instant / Fast / Normal / Slow), saved with the other
+    preferences.
+- Responsiveness, measured on the real display (BENCHMARKS §10):
+  - before: 2–3 frames per slide, gaps up to 0.57 s, because the search thread holds the GIL;
+  - fix: `sys.setswitchinterval(0.001)` in `ferz gui` only, and the runner does not start
+    jobs while a slide plays (`SearchRunner.defer_starts`, `settle_s`). In clock games the
+    engine's own search is never held back;
+  - after: about 12 frames per 180 ms slide, p95 frame gap about 35 ms, engine replies no
+    slower. Cost of the 1 ms interval to the engine: about 3 % idle, about 22 % only while
+    the window is being resized during a search.
+- Usability and accessibility:
+  - Game > Type a move… (Ctrl+M): SAN or UCI, matched against the legal moves
+    (`gui/move_entry.py`), so the game can be played without a mouse;
+  - the board's accessible description states the status and the last move;
+  - coordinate labels at least 10 px high (they were 8 px on small boards).
+- Docs: README section on the desktop application, with three real screenshots from WSLg in
+  `docs/images/` (a game against ferz at depth 5, a reviewed move, the settings dialog).
+- Tests:
+  - `tests/unit/test_gui_motion.py` (10), `tests/unit/test_gui_move_entry.py` (19);
+  - board animation (7), runner deferral (3), window wiring (3: holds back gameplay or only
+    analysis in clock games, Instant means no pause), typed moves in the window (1).
+- Visual check on WSLg at 900×640, 1280×820, 1320×880 and 1600×1000, including a frame captured
+  mid-slide. The checks found the small coordinate labels. Not changed: on very wide windows
+  the board column is centred with space on both sides (by design).
+- Not verified: Windows, macOS, X11 (`xcb` needs a system library that is not installed),
+  high-DPI screens (the test screen has a device-pixel ratio of 1.0), and screen readers
+  (accessible names and descriptions are set but were not tried with Orca or NVDA).
+
 ### Next
-Phase 15: polish (piece-move animation with a setting, layout and theme refinements, README
-and docs screenshots of the real app, profiling of hot GUI paths, usability fixes, accessibility
-review). Then Phase 16: packaging (`pip install ".[gui]"` in a clean venv, `pipx`, wheel
-contents, CI GUI job), version 0.2.0 when appropriate. Hosted CI and Windows remain
-unverified until the repository has a remote (needs the owner's approval).
+Phase 16: packaging and release preparation:
+- `pip install ".[gui]"` and `pipx install ".[gui]"` in clean venvs outside the repo;
+- wheel contents (piece SVGs, `check.svg`, icon);
+- the CI GUI job;
+- the slow suite;
+- version 0.2.0 when appropriate.
+
+Hosted CI and Windows remain unverified until the repository has a remote (needs the owner's
+approval).
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

@@ -44,12 +44,14 @@ anything changes.
 | `main_window` | GUI | layout, menus, shortcuts, confirmations; wires widgets ↔ controller | [done] |
 | `session` | GUI | `GameSession` (no Qt): initial FEN, move records with SAN, live `Position`, result | [done] |
 | `controller` | GUI | `GameController`: turns, engine requests, stale-result checks, undo, review cursor | [done] |
-| `runner` | worker | `SearchRunner`: one daemon thread executing engine jobs by priority | [done] |
+| `runner` | worker | `SearchRunner`: one daemon thread executing engine jobs by priority; holds job starts back while a move slides (D24) | [done] |
 | `settings` | — | `Preferences` = `AppearanceSettings` + `EngineSettings` (limit or clock, hash, overhead, `TimeControl`, `SearchConfig` features) + `AnalysisSettings`; presets (no Qt) | [done] |
 | `preferences`, `preferences_store` | — / GUI | JSON (de)serialisation with per-field validation; `QSettings` INI store | [done] |
 | `clock` | — | `GameClock`: monotonic, increment, periods, undo (no Qt) | [done] |
 | `geometry` | — | Qt-free square ↔ cell ↔ pixel mapping for both orientations | [done] |
-| `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser | [done] |
+| `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser, move animation | [done] |
+| `motion` | — | Qt-free plan of which pieces slide where between two positions (D24) | [done] |
+| `move_entry` | — | Qt-free matching of a typed SAN/UCI move against the legal moves | [done] |
 | `widgets/move_list` | GUI | SAN table (model + delegate), quality badge slots, click to review | [done] |
 | `widgets/icons` | GUI | navigation icons painted at runtime (no font glyphs) | [done] |
 | `widgets/eval_bar`, `widgets/review_panel` | GUI | evaluation bar (animated), review of the displayed move | [done] |

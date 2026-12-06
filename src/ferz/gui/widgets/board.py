@@ -10,7 +10,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QByteArray, QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -33,6 +44,7 @@ from ferz.core.position import Position
 from ferz.gui import theme
 from ferz.gui.assets import piece_asset_name, read_asset
 from ferz.gui.geometry import BoardGeometry, promotion_cells, square_to_cell
+from ferz.gui.motion import Motion, plan_motions
 from ferz.gui.widgets.annotations import QUALITY_SYMBOLS
 
 PROMOTION_CHOICES = "qnrb"  # display order in the chooser
@@ -111,6 +123,7 @@ class BoardWidget(QWidget):
     """Custom-painted, resizable chessboard with click-to-move and drag-and-drop."""
 
     move_requested = Signal(str)  # a UCI move taken from BoardState.legal_moves
+    animation_started = Signal(int)  # duration in ms of a piece-movement animation
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -136,6 +149,18 @@ class BoardWidget(QWidget):
         self._press_was_selected = False
         self._drag_pos: QPointF | None = None
         self._promotion: tuple[int, int] | None = None  # (from, to) awaiting a piece choice
+        self._dropped: tuple[int, int] | None = None  # last move made by drag-and-drop
+        # Piece movement animation: the new state is shown at once, except that pieces in
+        # flight are hidden on their target squares and drawn along their path on top.
+        self.animation_ms = 180
+        self._motions: tuple[Motion, ...] = ()
+        self._progress = 1.0
+        self._animation = QVariantAnimation(self)
+        self._animation.setStartValue(0.0)
+        self._animation.setEndValue(1.0)
+        self._animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._animation.valueChanged.connect(self._on_animation_frame)
+        self._animation.finished.connect(self.finish_animation)
 
     # ------------------------------------------------------------------ public API
 
@@ -147,9 +172,46 @@ class BoardWidget(QWidget):
         """Show ``state``. Any selection, drag or pending promotion is cancelled if it changed."""
         if state == self._state:
             return
-        if state.pieces != self._state.pieces or state.legal_moves != self._state.legal_moves:
+        before = self._state
+        dropped, self._dropped = self._dropped, None
+        if state.pieces != before.pieces or state.legal_moves != before.legal_moves:
             self._reset_interaction()
         self._state = state
+        self._start_animation(before, state, dropped)
+        self.update()
+
+    @property
+    def animating(self) -> bool:
+        return bool(self._motions)
+
+    def finish_animation(self) -> None:
+        """Jump any piece still travelling to its square."""
+        self._animation.stop()
+        if self._motions:
+            self._motions = ()
+            self._progress = 1.0
+            self.update()
+
+    def _start_animation(
+        self, before: BoardState, after: BoardState, dropped: tuple[int, int] | None
+    ) -> None:
+        self.finish_animation()
+        if self.animation_ms <= 0 or not self.isVisible() or before.pieces == after.pieces:
+            return
+        motions = plan_motions(before.pieces, after.pieces, after.last_move)
+        # A piece the user dropped is already where it belongs; anything moving with it
+        # (the rook when castling) still slides.
+        motions = tuple(m for m in motions or () if (m.origin, m.target) != dropped)
+        if not motions:
+            return
+        self._motions = motions
+        self._progress = 0.0
+        self._animation.setDuration(self.animation_ms)
+        self._animation.start()
+        self.animation_started.emit(self.animation_ms)
+
+    def _on_animation_frame(self, value: object) -> None:
+        self._progress = float(value)  # type: ignore[arg-type]
         self.update()
 
     @property
@@ -160,6 +222,7 @@ class BoardWidget(QWidget):
     def set_flipped(self, flipped: bool) -> None:
         if flipped != self._flipped:
             self._flipped = flipped
+            self.finish_animation()
             self._reset_interaction()
             self.update()
 
@@ -216,10 +279,11 @@ class BoardWidget(QWidget):
         name = SQUARE_NAMES[square]
         return {SQUARE_NAMES.index(m[2:4]) for m in self._state.legal_moves if m[:2] == name}
 
-    def _attempt(self, from_sq: int, to_sq: int) -> None:
+    def _attempt(self, from_sq: int, to_sq: int, dropped: bool = False) -> None:
         prefix = SQUARE_NAMES[from_sq] + SQUARE_NAMES[to_sq]
         options = sorted(m for m in self._state.legal_moves if m[:4] == prefix)
         self._selected = None
+        self._dropped = (from_sq, to_sq) if dropped else None
         if len(options) > 1:  # a promotion: four legal moves differing only in the piece
             self._promotion = (from_sq, to_sq)
         elif options:
@@ -232,11 +296,13 @@ class BoardWidget(QWidget):
         self._press_pos = None
         self._drag_pos = None
         self._promotion = None
+        self._dropped = None
         self.unsetCursor()
 
     # ------------------------------------------------------------------ input
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self.finish_animation()  # the board the user acts on is the board they see
         pos = event.position()
         if event.button() == Qt.MouseButton.RightButton:
             self.cancel_interaction()
@@ -287,7 +353,7 @@ class BoardWidget(QWidget):
             target = self.board_geometry().square_at(pos.x(), pos.y())
             self._drag_pos = None
             if target is not None and target in self._targets(origin):
-                self._attempt(origin, target)
+                self._attempt(origin, target, dropped=True)
             elif target != origin:
                 self._selected = None  # dropped elsewhere: the piece returns, selection ends
         elif self._press_was_selected:
@@ -332,6 +398,9 @@ class BoardWidget(QWidget):
             move = SQUARE_NAMES[from_sq] + SQUARE_NAMES[to_sq] + letter
             if move in self._state.legal_moves:
                 self.move_requested.emit(move)
+                self.update()
+                return
+        self._dropped = None
         self.update()
 
     # ------------------------------------------------------------------ painting
@@ -360,6 +429,8 @@ class BoardWidget(QWidget):
         if self.show_legal_moves and self._promotion is None:
             self._paint_hints(painter, g)
         painter.restore()
+        if self._motions:
+            self._paint_motions(painter, g)
         if self._state.badge is not None and self._promotion is None:
             self._paint_badge(painter, g, *self._state.badge)
         if self._drag_pos is not None and self._press_square is not None:
@@ -388,6 +459,7 @@ class BoardWidget(QWidget):
             self.highlight_last_move,
             self.highlight_check,
             self._promotion,
+            self._motions,
         )
         if self._base_key == key and self._base is not None:
             return self._base
@@ -402,14 +474,33 @@ class BoardWidget(QWidget):
         painter.setClipPath(clip)
         for square in range(64):
             self._paint_cell(painter, g, square, selected=False)
+        hidden = {m.target for m in self._motions}  # pieces in flight are drawn on top
+        if self._promotion is not None:
+            hidden.add(self._promotion[0])  # the pawn waiting for its promotion choice
         for square, piece in enumerate(self._state.pieces):
-            if piece and (self._promotion is None or square != self._promotion[0]):
+            if piece and square not in hidden:
                 self._paint_piece(painter, g, square)
         if self._promotion is not None:
             self._paint_promotion(painter, g)
         painter.end()
         self._base, self._base_key = pixmap, key
         return pixmap
+
+    def _paint_motions(self, painter: QPainter, g: BoardGeometry) -> None:
+        """Captured pieces fading out under the pieces travelling to their squares."""
+        t = self._progress
+        ratio = self.devicePixelRatioF()
+        for m in self._motions:
+            if m.captured:
+                painter.setOpacity(1.0 - t)
+                pixmap = self._renderer.pixmap(m.captured, g.square, ratio)
+                painter.drawPixmap(self._rect(g, m.target), pixmap, QRectF(pixmap.rect()))
+        painter.setOpacity(1.0)
+        for m in self._motions:
+            start, end = self._rect(g, m.origin), self._rect(g, m.target)
+            rect = start.translated((end.topLeft() - start.topLeft()) * t)
+            pixmap = self._renderer.pixmap(m.piece, g.square, ratio)
+            painter.drawPixmap(rect, pixmap, QRectF(pixmap.rect()))
 
     def _paint_drop_target(self, painter: QPainter, g: BoardGeometry) -> None:
         if self._drag_pos is None:
@@ -465,7 +556,7 @@ class BoardWidget(QWidget):
         if not labels:
             return
         font = QFont(self.font())
-        font.setPixelSize(max(int(g.square * 0.15), 8))
+        font.setPixelSize(max(int(g.square * 0.15), 10))  # stays legible on small boards
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
         board_theme = self._board_theme

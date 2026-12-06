@@ -4,7 +4,10 @@
 It implements the classical engine toolbox: bitboard move generation, a handcrafted tapered
 evaluation, and alpha-beta search with iterative deepening, quiescence and a transposition
 table. It speaks the **Universal Chess Interface (UCI)**, so you can load it into chess GUIs.
-You can also play it in the terminal or use it as a Python library.
+You can also play it in the terminal, in an optional desktop application, or use it as a
+Python library.
+
+![Playing ferz in the desktop application](docs/images/gui-game.png)
 
 > The *ferz* is the medieval ancestor of the queen: a modest piece that moves one square
 > diagonally. The name is a fair description of a Python engine's ambitions next to Stockfish.
@@ -27,8 +30,8 @@ You can also play it in the terminal or use it as a Python library.
   on open files; king shelter and king attack; endgame scaling and mop-up.
 - **Time management**: depth, nodes, move time, clock + increment, moves-to-go and infinite
   analysis. Searches can be cancelled at any time.
-- **Interfaces**: a UCI engine, a terminal game (`ferz play`), analysis and perft commands, and a
-  typed Python API.
+- **Interfaces**: a UCI engine, a terminal game (`ferz play`), a desktop application
+  (`ferz gui`, optional), analysis and perft commands, and a typed Python API.
 
 ## Installation
 
@@ -47,6 +50,15 @@ pipx install .
 
 Both give you a `ferz` command. `python -m ferz` works too.
 
+The desktop application needs the optional `gui` extra, which installs PySide6 (Qt):
+
+```bash
+python -m pip install ".[gui]"
+pipx install ".[gui]"
+```
+
+Without the extra, ferz keeps zero runtime dependencies and `ferz gui` explains how to add it.
+
 ## Quick start
 
 ```bash
@@ -64,6 +76,34 @@ ferz --help
 In `ferz play`, enter moves in UCI coordinate notation (`e2e4`, `g1f3`, `e7e8q`; a missing
 promotion letter means a queen). `moves`, `undo`, `fen`, `help`, `resign` and `quit` are also
 available. Unicode pieces are used when the terminal supports them; `--ascii` forces ASCII.
+
+## Desktop application
+
+```bash
+ferz gui                           # opens the window; ferz plays the side you do not choose
+ferz gui --color black --depth 4   # override the saved settings (not saved)
+```
+
+- Move by dragging or clicking, or type a move (Ctrl+M: `Nf3`, `O-O`, `e7e8q`). Legal moves,
+  check, castling, en passant and promotion (with a piece chooser) all come from ferz's rules.
+- ferz searches on a background thread, so the window stays responsive and you can cancel,
+  undo, resign or start a new game at any time.
+- Every move is rated by ferz's own search (best, excellent, good, inaccuracy, mistake,
+  blunder) from the centipawn loss against ferz's best move. An evaluation bar follows the
+  position on the board. Step through the moves with the arrow keys or the move list to see
+  each rating and why it was given.
+- Settings (Game → Settings, Ctrl+,): board colours, orientation, piece animation, highlights,
+  search limit (depth, time per move, nodes, or a game clock with increment), hash size,
+  analysis depth and the experimental search features. They are saved per user
+  (`~/.config/ferz/ferz.ini` on Linux, `%APPDATA%\ferz\ferz.ini` on Windows).
+
+![Reviewing a move](docs/images/gui-review.png)
+
+Ratings are ferz's opinion at a modest depth (6 plies by default), not a strong engine's
+verdict. They describe how a move compares with what ferz would have played.
+
+The application has been run and checked on Linux (WSLg, Wayland). Windows and macOS have not
+been tested yet.
 
 ## Using ferz in a chess GUI (UCI)
 
@@ -233,6 +273,8 @@ reference oracle.
 - The transposition table ignores repetition history (the usual graph-history interaction
   caveat).
 - Not supported: Chess960, pondering, MultiPV, `searchmoves`, opening books, tablebases.
+- Desktop application: no saved games or PGN import/export yet; games are not restored after
+  closing the window. Only increment clocks (no delay modes). Tested on Linux (WSLg) only.
 
 ## Future improvements
 

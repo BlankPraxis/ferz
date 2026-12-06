@@ -203,3 +203,54 @@ state (D20). The default analysis depth is 6.
 | 4 | on | 0.16 s | 0.34 s |
 
 The difference (about 0.01 s) is within run-to-run noise.
+
+## 10. Piece animation and the GIL (Phase 15), revision bf85098-dirty
+
+Measured on the real display (WSLg, Qt platform `wayland`, PySide6 6.12.1), not offscreen. The
+scripts are throwaway measurement harnesses; their method is described here so the numbers can
+be reproduced.
+
+**Animation smoothness in a game.** The main window plays ten human moves against the engine
+at depth 4 with move rating on (depth 6), so analysis and search run while pieces slide.
+Frames are counted from the animation's `valueChanged` signal; a 180 ms slide at 60 Hz has
+about 11 frames. 20 slides per run; ranges are over 2 runs per configuration, interleaved.
+
+| GIL switch interval | Runner holds back during slides (D24) | Slides with > 1 frame | Frames per slide (median) | Frame gap median | p95 | Max |
+|---|---|---:|---:|---:|---:|---:|
+| 5 ms (Python default) | no | 10/20 | 2–2.5 | 41–196 ms | 446–568 ms | 485–568 ms |
+| 1 ms | no | 12–15/20 | 7–8 | 16–18 ms | 112–191 ms | 186–286 ms |
+| 5 ms | yes | 19/20 | 12 | 17 ms | 44–46 ms | 66–76 ms |
+| 1 ms | yes (shipped) | 19–20/20 | 12–12.5 | 17 ms | 34–36 ms | 60–69 ms |
+
+With the slow setting (300 ms) and the shipped configuration: 20/20 slides, median 19.5
+frames, p95 gap 23.5 ms. A slide that gets no frames at all happens when the move arrives
+while a frame is blocked. The board then simply shows the new position.
+
+Engine reply time (from the human's click until the human may move again, which includes the
+slide of the human's move) did not get worse: median 0.41–0.43 s without either measure,
+0.28–0.29 s with them, because the GUI and the search no longer fight over the GIL during the
+slide.
+
+**Repaint cost of the 720×720 board** (median of 40 repaints; 3 runs each, interleaved):
+
+| Switch interval | Idle, cached base | Idle, full redraw | Search running, cached | Search running, full redraw |
+|---|---:|---:|---:|---:|
+| 5 ms | 0.76–0.82 ms | 1.83–1.91 ms | 0.75–0.79 ms | 39.3–41.4 ms |
+| 1 ms | 0.73–1.16 ms | 1.90–3.96 ms | 0.74–0.84 ms | 13.6–17.0 ms |
+
+An animation redraws the base layer twice (when it starts and when it ends) and paints every
+other frame from the cache.
+
+**What 1 ms costs the engine.** Depth-6 searches of three positions (start, Italian,
+Kiwipete) on a worker thread, while the GUI thread stays idle, repaints drag frames at 60 Hz,
+or does full redraws at 60 Hz. Total search time, 2 runs:
+
+| GUI thread | 5 ms | 1 ms |
+|---|---:|---:|
+| idle (event loop only) | 1.69–1.70 s | 1.75–1.76 s |
+| dragging (cached frames, 60 Hz) | 1.83–1.96 s | 1.80–1.92 s |
+| full redraws, 60 Hz (only while resizing the window) | 1.93–1.99 s | 2.38–2.43 s |
+
+So the cost is about 3 % when idle, none measurable while dragging, and about 22 % only while
+the window is being resized during a search. This is why 1 ms was chosen rather than the
+0.5 ms rejected in §8.

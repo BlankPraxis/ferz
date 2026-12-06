@@ -7,6 +7,12 @@ worker thread and delivers them through the event loop. Widgets are never touche
 
 Submitting a job with a higher priority (a lower number) sets the stop event of a running
 lower-priority job, so a gameplay search never waits behind move analysis.
+
+Pure-Python search holds the GIL, so a job running while the board animates a move takes most
+of the GUI thread's frames (decision D24). The window therefore asks the runner to hold back:
+:meth:`SearchRunner.defer_starts` delays the start of jobs while a move slides, and ``settle_s``
+delays analysis after every gameplay job, whose result the GUI is about to animate. A job that
+is already running is never paused.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ import heapq
 import itertools
 import logging
 import threading
+import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -57,6 +64,9 @@ class SearchRunner(QObject):
         self._running: _Job | None = None
         self._closed = False
         self._ids = itertools.count(1)
+        # time.monotonic() before which no job of that priority starts, by priority
+        self._resume_at = [0.0 for _ in Priority]
+        self.settle_s = 0.0  # analysis pause after each gameplay job (set by the window)
         self._thread = threading.Thread(target=self._loop, name="ferz-engine", daemon=True)
         self._thread.start()
 
@@ -94,6 +104,11 @@ class SearchRunner(QObject):
                     job.cancelled = True
                     job.stop.set()
 
+    def defer_starts(self, seconds: float, priority: Priority = Priority.GAMEPLAY) -> None:
+        """Start no job of ``priority`` or lower for ``seconds`` (running jobs continue)."""
+        with self._cv:
+            self._defer_locked(seconds, priority)
+
     def is_idle(self) -> bool:
         with self._cv:
             return self._running is None and not any(not j.cancelled for j in self._queue)
@@ -114,13 +129,25 @@ class SearchRunner(QObject):
         self._thread.join(timeout)
         return not self._thread.is_alive()
 
+    def _defer_locked(self, seconds: float, priority: Priority) -> None:
+        until = time.monotonic() + seconds
+        for p in Priority:
+            if p >= priority:
+                self._resume_at[p] = max(self._resume_at[p], until)
+
     # ------------------------------------------------------------------ worker thread
 
     def _loop(self) -> None:
         while True:
             with self._cv:
-                while not self._closed and not self._queue:
-                    self._cv.wait()
+                while not self._closed:
+                    if not self._queue:
+                        self._cv.wait()
+                        continue
+                    delay = self._resume_at[self._queue[0].priority] - time.monotonic()
+                    if delay <= 0:
+                        break
+                    self._cv.wait(delay)
                 if self._closed:
                     return
                 job = heapq.heappop(self._queue)
@@ -130,6 +157,8 @@ class SearchRunner(QObject):
             self._execute(job)
             with self._cv:
                 self._running = None
+                if job.priority == Priority.GAMEPLAY and self.settle_s > 0:
+                    self._defer_locked(self.settle_s, Priority.ANALYSIS)
 
     def _execute(self, job: _Job) -> None:
         def report(payload: object) -> None:

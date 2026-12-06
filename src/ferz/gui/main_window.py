@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
@@ -31,7 +32,9 @@ from ferz.gui.controller import GameController
 from ferz.gui.dialogs.game_over_dialog import GameOverChoice, GameOverDialog
 from ferz.gui.dialogs.new_game_dialog import NewGameDialog
 from ferz.gui.dialogs.settings_dialog import SettingsDialog
+from ferz.gui.move_entry import resolve_move
 from ferz.gui.preferences_store import PreferenceStore
+from ferz.gui.runner import Priority
 from ferz.gui.session import AnalysisState, GameResult, MoveRecord
 from ferz.gui.settings import EngineSettings, GameSetup, Preferences
 from ferz.gui.widgets.board import BoardWidget
@@ -102,6 +105,7 @@ class MainWindow(QMainWindow):
         self.bottom_panel = PlayerPanel()
         self.board = BoardWidget()
         self.board.move_requested.connect(self.controller.human_move)
+        self.board.animation_started.connect(self._on_animation_started)
         self.eval_bar = EvalBar()
         self.board_area = BoardArea(self.board, self.top_panel, self.bottom_panel, self.eval_bar)
         root.addWidget(self.board_area, stretch=1)
@@ -210,6 +214,7 @@ class MainWindow(QMainWindow):
         self.rematch_action = self._action("&Rematch", "Ctrl+Shift+N", self.rematch)
         self.settings_action = self._action("&Settings…", "Ctrl+,", self.open_settings)
         self.undo_action = self._action("&Undo move", "Ctrl+Z", self.controller.undo)
+        self.type_move_action = self._action("&Type a move…", "Ctrl+M", self.type_move)
         self.draw_action = self._action("&Claim draw", None, self.controller.claim_draw)
         self.resign_action = self._action("Re&sign", None, self.resign)
         quit_action = self._action("&Quit", "Ctrl+Q", self.close)
@@ -218,7 +223,12 @@ class MainWindow(QMainWindow):
         game.addSeparator()
         game.addAction(self.settings_action)
         game.addSeparator()
-        for act in (self.undo_action, self.draw_action, self.resign_action):
+        for act in (
+            self.type_move_action,
+            self.undo_action,
+            self.draw_action,
+            self.resign_action,
+        ):
             game.addAction(act)
         game.addSeparator()
         game.addAction(quit_action)
@@ -289,6 +299,9 @@ class MainWindow(QMainWindow):
         else:
             text = "ferz to move"
         self.status.setText(text)
+        record = c.displayed_record()
+        shown = f"Last move {move_label(record)}" if record else "Start position"
+        self.board.setAccessibleDescription(f"{text}. {shown}. Press Ctrl+M to type a move.")
 
         if c.reviewing:
             ply = c.display_ply
@@ -336,6 +349,7 @@ class MainWindow(QMainWindow):
             (self.resign_action, active),
             (self.draw_button, can_claim),
             (self.draw_action, can_claim),
+            (self.type_move_action, c.can_move()),
         ):
             widget.setEnabled(enabled)
 
@@ -429,6 +443,12 @@ class MainWindow(QMainWindow):
         self.refresh()
         return " ".join(["Applied and saved.", *notes]) if notes else "Applied and saved."
 
+    def _on_animation_started(self, duration_ms: int) -> None:
+        # With a game clock the engine's time is running: only analysis waits for the slide.
+        c = self.controller
+        priority = Priority.GAMEPLAY if c.clock is None else Priority.ANALYSIS
+        c.runner.defer_starts(duration_ms / 1000, priority)
+
     def _apply_appearance(self, reorient: bool = False) -> None:
         a = self.preferences.appearance
         board = self.board
@@ -437,6 +457,12 @@ class MainWindow(QMainWindow):
         board.show_legal_moves = a.show_legal_moves
         board.highlight_last_move = a.highlight_last_move
         board.highlight_check = a.highlight_check
+        board.animation_ms = a.move_animation.duration_ms
+        # Keep engine work from starting while a move slides (D24); the margin covers the
+        # time between the search ending and the GUI thread showing its move.
+        self.controller.runner.settle_s = (
+            (board.animation_ms + 40) / 1000 if board.animation_ms else 0
+        )
         board.update()
         if reorient:
             board.set_flipped(a.flipped_for(self.controller.session.human_color))
@@ -506,6 +532,31 @@ class MainWindow(QMainWindow):
         if self._confirm_abandon("Restart this game from the beginning?"):
             self.controller.restart()
 
+    def type_move(self) -> None:
+        """Play a move typed in SAN or UCI (keyboard-only play)."""
+        prompt = "Your move (for example e4, Nf3, O-O or g1f3):"
+        label, text = prompt, ""
+        while self.controller.can_move():
+            text, ok = QInputDialog.getText(self, "Type a move", label, text=text)
+            if not ok:
+                return
+            error = self.play_typed_move(text)
+            if not error:
+                return
+            label = f"{error}\n\n{prompt}"
+
+    def play_typed_move(self, text: str) -> str:
+        """Play ``text`` if it names a legal move; returns why not otherwise ("" on success)."""
+        if self.controller.reviewing:
+            return "You are looking at an earlier position: press End to return to the game."
+        if not self.controller.can_move():
+            return "It is not your move."
+        uci, error = resolve_move(self.controller.session.position, text)
+        if uci is None:
+            return error
+        self.board.cancel_interaction()
+        return "" if self.controller.human_move(uci) else "The move could not be played."
+
     def resign(self) -> None:
         if not self.controller.session.is_active:
             return
@@ -547,7 +598,8 @@ class MainWindow(QMainWindow):
         QMessageBox.information(
             self,
             "Keyboard shortcuts",
-            "Ctrl+N  New game\nCtrl+Shift+N  Rematch\nCtrl+Z  Undo move\nF  Flip board\n"
+            "Ctrl+N  New game\nCtrl+Shift+N  Rematch\nCtrl+M  Type a move\nCtrl+Z  Undo move\n"
+            "F  Flip board\n"
             "←  /  →  Previous / next move\nHome  /  End  Start / current position\n"
             "Esc  Cancel selection or promotion\nF1  This help\nCtrl+Q  Quit",
         )

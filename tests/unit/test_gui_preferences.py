@@ -13,6 +13,7 @@ from ferz.gui.settings import (
     AnalysisSettings,
     AppearanceSettings,
     EngineSettings,
+    MoveAnimation,
     Orientation,
     Preferences,
     SearchMode,
@@ -20,7 +21,7 @@ from ferz.gui.settings import (
 )
 
 CUSTOM = Preferences(
-    AppearanceSettings("walnut", False, False, True, False, Orientation.WHITE),
+    AppearanceSettings("walnut", False, False, True, False, Orientation.WHITE, MoveAnimation.FAST),
     EngineSettings(
         mode=SearchMode.CLOCK,
         depth=9,
@@ -45,6 +46,7 @@ def test_round_trip(prefs: Preferences) -> None:
 def test_values_are_plain_json() -> None:
     data = to_dict(CUSTOM)
     assert data["engine"]["mode"] == "clock" and data["appearance"]["orientation"] == "white"
+    assert data["appearance"]["move_animation"] == "fast"
     assert data["engine"]["time_control"] == {
         "initial_s": 5400,
         "increment_s": 30,

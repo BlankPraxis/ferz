@@ -198,6 +198,17 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
 - **Legality:** the widget can only send moves from `BoardState.legal_moves`, which come from
   `Position.legal_moves()`. When the game shows a different position, the board drops any
   selection, drag or chooser in progress.
+- **Typed moves (Phase 15):** Game > Type a move… (Ctrl+M) accepts SAN as ferz writes it
+  (`Nf3`, `exd5`, `O-O`, `e8=Q`; `0-0`, check marks and `!?` tolerated) or UCI (`g1f3`). The
+  text is matched against the legal moves; a refused entry reopens the prompt with the
+  reason. This makes the game playable without a mouse; the board's accessible description
+  states whose move it is and the last move.
+- **Animation (Phase 15, D24):** pieces slide to their new squares with an ease-out curve:
+  Fast 110 ms, Normal 180 ms (default), Slow 300 ms, or Instant. Castling slides king and
+  rook; a captured piece fades out underneath; history steps and undo slide too, and jumps of
+  more than four pieces do not. Moves made by drag-and-drop do not slide again; a click
+  during a slide completes it at once.
+- **Coordinates** are at least 10 px high, so they stay legible on small boards.
 
 ## Layout (Phase 11)
 
@@ -276,7 +287,8 @@ Screenshots taken on WSLg during development confirmed:
 - **Settings dialog** (Game > Settings…, Ctrl+,): four tabs, each ending with a faint note
   saying when its changes apply.
   - **Board:** colours (Meadow, Walnut, Slate), orientation (your colour or White at the
-    bottom), coordinates, legal-move hints, last-move and check highlights.
+    bottom), piece movement (animation speed or Instant), coordinates, legal-move hints,
+    last-move and check highlights.
   - **Opponent:** search limit (fixed depth, time per move, node count, game clock) with
     the matching fields; Quick / Standard / Deep preset buttons, explained underneath; hash
     with a Clear hash button and a red memory note above 512 MB; move overhead.

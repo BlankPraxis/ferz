@@ -137,3 +137,21 @@ def test_ui_stays_responsive_while_the_engine_thinks(qapp: QApplication) -> None
     # With the search on the worker thread, the GUI thread is never blocked for long. The GIL
     # switch interval is 5 ms; allow generous slack for a loaded CI machine.
     assert max(gaps) < 0.25, max(gaps)
+
+
+def test_moves_can_be_typed(window: MainWindow) -> None:
+    c = window.controller
+    assert window.type_move_action.isEnabled()
+    assert "not a legal move" in window.play_typed_move("e5")
+    assert c.session.ply == 0  # a refused move changes nothing
+    assert window.play_typed_move("Nf3") == ""
+    assert c.session.ply == 1 and c.session.records[0].san == "Nf3"
+    assert not window.type_move_action.isEnabled()  # the engine is thinking
+    assert window.play_typed_move("e4") == "It is not your move."
+    wait_until(lambda: c.session.ply == 2)
+    process_events()
+    assert window.type_move_action.isEnabled()
+    assert "Last move" in window.board.accessibleDescription()
+    c.go_first()
+    assert "End" in window.play_typed_move("e4")  # reviewing: the live game is untouched
+    assert c.session.ply == 2

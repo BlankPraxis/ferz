@@ -165,3 +165,46 @@ def test_real_engine_search_through_the_runner(runner: SearchRunner) -> None:
     assert isinstance(result, SearchResult) and not stopped
     assert result.best_move in Position().legal_moves()
     assert [p for i, p in events.progress if i == job_id]  # SearchInfo per iteration
+
+
+def started_at(log: dict[str, float], name: str) -> functools.partial[object]:
+    def job(name: str, stop: threading.Event, report: Report) -> object:
+        log[name] = time.monotonic()
+        return name
+
+    return functools.partial(job, name)
+
+
+def test_deferred_starts_wait_and_respect_priority(runner: SearchRunner) -> None:
+    log: dict[str, float] = {}
+    t0 = time.monotonic()
+    runner.defer_starts(0.3, Priority.ANALYSIS)  # analysis waits; gameplay does not
+    runner.submit(Priority.ANALYSIS, started_at(log, "analysis"))
+    runner.submit(Priority.GAMEPLAY, started_at(log, "gameplay"))
+    wait_until(lambda: len(log) == 2)
+    assert log["gameplay"] - t0 < 0.2
+    assert log["analysis"] - t0 >= 0.3
+    log.clear()
+    t0 = time.monotonic()
+    runner.defer_starts(0.3)  # gameplay and everything below it
+    runner.submit(Priority.GAMEPLAY, started_at(log, "gameplay"))
+    wait_until(lambda: len(log) == 1)
+    assert log["gameplay"] - t0 >= 0.3
+
+
+def test_analysis_settles_after_a_gameplay_job(runner: SearchRunner) -> None:
+    log: dict[str, float] = {}
+    runner.settle_s = 0.3
+    runner.submit(Priority.GAMEPLAY, started_at(log, "gameplay"))
+    runner.submit(Priority.ANALYSIS, started_at(log, "analysis"))
+    wait_until(lambda: len(log) == 2)
+    assert log["analysis"] - log["gameplay"] >= 0.3
+
+
+def test_shutdown_during_a_deferral_is_prompt(qapp: QApplication) -> None:
+    runner = SearchRunner()
+    runner.defer_starts(30)
+    runner.submit(Priority.GAMEPLAY, wait_for_stop)
+    t0 = time.monotonic()
+    assert runner.shutdown()
+    assert time.monotonic() - t0 < 1.0
