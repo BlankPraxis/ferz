@@ -9,6 +9,8 @@ runtime dependencies. Usable as a library (`import ferz`), a terminal program
 
 Start every session by reading `docs/PROGRESS.md` (current state + next steps),
 then `docs/ARCHITECTURE.md`. Decisions with rationale live in `docs/DECISIONS.md`.
+For any GUI work, read `docs/GUI_DESIGN.md` first. It explains the visual references in
+`docs/references/` and lists the open GUI decisions.
 
 ## Commands (Linux/macOS paths; on Windows use `.venv\Scripts\python`)
 ```bash

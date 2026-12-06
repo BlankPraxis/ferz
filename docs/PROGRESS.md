@@ -38,3 +38,5 @@ evidence and inconclusive (not negative) match results (docs/DECISIONS.md D12).
 2. SPRT-based match testing and Texel tuning of evaluation weights.
 3. Counter-move history, internal iterative reductions; profile `generate_moves` further.
 4. Re-check the `ferz` name on PyPI before any publication (it was unregistered 2026-12-05).
+5. GUI (next planned phase): design references and open decisions are recorded in
+   `docs/GUI_DESIGN.md` (2026-12-06). Not started; resolve its open decisions first.
