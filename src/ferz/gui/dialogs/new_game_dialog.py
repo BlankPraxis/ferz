@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from ferz.core.constants import BLACK, WHITE
 from ferz.core.fen import FenError
 from ferz.core.position import InvalidPositionError, Position
+from ferz.gui.dialogs import plain_buttons
 from ferz.gui.settings import PRESETS, EngineSettings, GameSetup, preset_name
 
 CUSTOM = "Custom"
@@ -96,6 +97,7 @@ class NewGameDialog(QDialog):
         self.start = buttons.addButton("Start game", QDialogButtonBox.ButtonRole.AcceptRole)
         self.start.setObjectName("primary")
         buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+        plain_buttons(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addSpacing(8)

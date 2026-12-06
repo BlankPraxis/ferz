@@ -241,3 +241,35 @@ appears only on multi-core machines. Pinned to one core it vanished. Two fixes w
   - Results apply to the specific move, never by ply number.
 - **Budget reuse:** the opponent's search result is reused as the root search only for the
   identical budget (fixed depth equal to the analysis depth, completed).
+
+## D22. Preferences: validated JSON in a per-user QSettings INI file
+- **Format:** one JSON document with a schema version, not one `QSettings` key per value.
+  - It is human-readable.
+  - The same code is testable without Qt (`gui/preferences.py`).
+  - Migrations have one place to happen.
+- **INI format, not native:** the same kind of file on every platform (no Windows registry),
+  easy to inspect or delete, and the tests can redirect it.
+- **Validation:** per field, using the dataclasses' own validation. One bad value resets only
+  itself. No pickle, `eval` or arbitrary object construction: only known fields of known
+  dataclasses with plain JSON values.
+- **Search features (`SearchConfig`)** are exposed under Settings > Advanced, marked
+  experimental. They change only the opponent, through a new public
+  `Engine.set_config()` (applied under the engine lock, between searches; tested). Move
+  ratings always use all features, so they stay comparable.
+- **Not exposed:** UCI `mate` limit and infinite search (no meaningful use in a game against
+  the engine), piece themes (one original set), sounds and piece animation (not implemented;
+  settings that do nothing are not shown).
+
+## D23. Game clocks: monotonic, deferred changes, no refunds on undo
+- **Time source:** `time.monotonic` in `GameClock`, injectable for tests, so it does not depend
+  on frame or timer counts. Flag checks run every 50 ms, so a flag fall is noticed within
+  about 50 ms (plus event-loop latency).
+- **Changing the clock mid-game** would change the game being played, so it waits for the
+  next game. Before the first move it applies at once.
+- **Undo** restores the clocks to the moment the earliest taken-back move was made. Thinking
+  time already spent is not refunded; the opponent's time for the taken-back reply is.
+- **Timeout adjudication** uses ferz's insufficient-material test (D19): a timeout against a
+  side that cannot mate by material is a draw. Positions where mate is only possible through
+  cooperation are scored as a win, unlike FIDE 6.9.
+- **Not implemented:** delay (Bronstein/US) time controls, separate time controls per player,
+  pausing.

@@ -12,6 +12,8 @@ from typing import Final
 
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
+from ferz.gui.assets import icon_path
+
 
 @dataclass(frozen=True, slots=True)
 class Palette:
@@ -83,6 +85,7 @@ def ui_font(point_size: float = 10.0, weight: QFont.Weight = QFont.Weight.Normal
 
 def style_sheet() -> str:
     c = COLORS
+    check = icon_path("check.svg").as_posix()
     return f"""
 QMainWindow, QDialog {{ background: {c.window}; color: {c.text}; }}
 QWidget {{ color: {c.text}; }}
@@ -98,6 +101,11 @@ QLabel#pill {{
     background: {c.panel_alt}; color: {c.text_muted}; border-radius: 14px; padding: 6px 14px;
 }}
 QLabel#pill[active="true"] {{ background: {c.accent}; color: {c.accent_text}; font-weight: 600; }}
+QLabel#clock {{
+    background: {c.panel_alt}; color: {c.text_muted}; border-radius: 6px; padding: 6px 12px;
+}}
+QLabel#clock[running="true"] {{ background: {c.eval_white}; color: #1e1f22; }}
+QLabel#clock[low="true"] {{ background: {c.danger}; color: #ffffff; }}
 QLabel#banner {{
     background: {c.panel_alt}; color: {c.text}; border-radius: 6px; padding: 6px 10px;
 }}
@@ -145,11 +153,12 @@ QScrollBar::handle:vertical {{
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
-QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {{
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit {{
     background: {c.panel_alt}; color: {c.text}; border: 1px solid {c.border};
     border-radius: 6px; padding: 5px 8px; selection-background-color: {c.accent};
 }}
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus,
+QPlainTextEdit:focus {{
     border: 1px solid {c.accent};
 }}
 QComboBox QAbstractItemView {{
@@ -157,6 +166,22 @@ QComboBox QAbstractItemView {{
     border: 1px solid {c.border};
 }}
 QCheckBox, QRadioButton {{ spacing: 8px; }}
+QCheckBox:disabled, QRadioButton:disabled {{ color: {c.text_faint}; }}
+QCheckBox::indicator, QRadioButton::indicator {{
+    width: 16px; height: 16px; border: 1px solid {c.text_faint}; border-radius: 4px;
+    background: {c.panel_alt};
+}}
+QRadioButton::indicator {{ border-radius: 9px; }}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {{ border-color: {c.accent}; }}
+QCheckBox::indicator:checked {{
+    background: {c.accent}; border-color: {c.accent}; image: url({check});
+}}
+QRadioButton::indicator:checked {{
+    border-color: {c.accent};
+    background: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5, fx: 0.5, fy: 0.5,
+        stop: 0 {c.accent}, stop: 0.5 {c.accent}, stop: 0.56 {c.panel_alt}, stop: 1 {c.panel_alt});
+}}
+QCheckBox::indicator:checked:disabled {{ background: {c.panel_raised}; border-color: {c.border}; }}
 QGroupBox {{
     border: 1px solid {c.border}; border-radius: 8px; margin-top: 14px; padding: 10px 10px 8px;
 }}

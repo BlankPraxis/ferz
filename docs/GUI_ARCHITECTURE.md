@@ -45,7 +45,9 @@ anything changes.
 | `session` | GUI | `GameSession` (no Qt): initial FEN, move records with SAN, live `Position`, result | [done] |
 | `controller` | GUI | `GameController`: turns, engine requests, stale-result checks, undo, review cursor | [done] |
 | `runner` | worker | `SearchRunner`: one daemon thread executing engine jobs by priority | [done] |
-| `settings` | GUI | `EngineSettings`/`GameSetup` (no Qt), presets; persistence in Phase 14 | [partial] |
+| `settings` | — | `Preferences` = `AppearanceSettings` + `EngineSettings` (limit or clock, hash, overhead, `TimeControl`, `SearchConfig` features) + `AnalysisSettings`; presets (no Qt) | [done] |
+| `preferences`, `preferences_store` | — / GUI | JSON (de)serialisation with per-field validation; `QSettings` INI store | [done] |
+| `clock` | — | `GameClock`: monotonic, increment, periods, undo (no Qt) | [done] |
 | `geometry` | — | Qt-free square ↔ cell ↔ pixel mapping for both orientations | [done] |
 | `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser | [done] |
 | `widgets/move_list` | GUI | SAN table (model + delegate), quality badge slots, click to review | [done] |
@@ -53,7 +55,7 @@ anything changes.
 | `widgets/eval_bar`, `widgets/review_panel` | GUI | evaluation bar (animated), review of the displayed move | [done] |
 | `analysis_scheduler`, `analysis_view` | GUI / — | analysis queue on the runner; Qt-free texts and bar mapping | [done] |
 | `widgets/board_area`, `player_panel` | GUI | board column layout, player strips | [done] |
-| `dialogs/` | GUI | new game and game over [done]; settings [planned] |
+| `dialogs/` | GUI | new game, game over, settings (Board / Opponent / Analysis / Advanced) | [done] |
 
 ## State ownership
 
@@ -65,8 +67,10 @@ anything changes.
   bare FEN. Moving the cursor never touches the live position.
 - **Engines**: owned by the runner's jobs. The GUI thread holds references only to pass them
   to jobs. It never calls `Engine` methods directly (D17).
-- **Settings**: `AppSettings` (immutable dataclass). The controller keeps the current value.
-  Engine-affecting changes are applied by jobs on the worker thread.
+- **Settings**: `Preferences` (immutable, validated dataclasses). The window owns the saved
+  preferences; the controller holds what is in effect (`settings`, `analysis_settings`, and
+  `next_game_settings` for a clock change waiting for a new game). Engine-affecting changes
+  are applied by jobs on the worker thread.
 
 ## Move history and navigation [done]
 
@@ -155,12 +159,51 @@ results; disabling the job-id check makes 15 of the 21 controller tests fail.
   - Texts and the bar mapping are Qt-free (`gui/analysis_view.py`), so they are unit-tested
     without Qt.
 
-## Settings persistence [planned]
+## Settings and persistence [done]
 
-`QSettings` (native format: `~/.config/ferz/ferz.conf` on Linux, the registry under
-`HKCU\Software\ferz` on Windows). The settings are stored as one JSON document with a schema
-version. Values are validated on load, and invalid or unknown entries fall back to defaults.
-Nothing is ever written into the installed package.
+- **Storage** (D22): one JSON document with `"schema": 1` under the key `preferences/json`
+  of `QSettings(IniFormat, UserScope, "ferz", "ferz")`:
+  - Linux: `~/.config/ferz/ferz.ini` (`$XDG_CONFIG_HOME` if set);
+  - Windows: `%APPDATA%\ferz\ferz.ini`;
+  - macOS: `~/Library/Preferences/ferz/ferz.ini`.
+  The path is shown at the bottom of Settings > Advanced. Nothing is written next to the
+  installed package; tests redirect the store to a temporary directory (`tests/gui/conftest.py`).
+- **Loading** (`preferences.from_json`) never raises:
+  - invalid JSON or a non-object gives the defaults;
+  - each field is type-checked and validated on its own, and only that field falls back;
+  - unknown keys and sections are ignored;
+  - a different schema number is reported and whatever fits is read;
+  - warnings are logged and shown once at startup.
+  No pickle or `eval`.
+- **What is saved:** appearance, opponent settings (including the last opponent chosen in the
+  New Game dialog), analysis settings. Not saved: the game in progress, colour, FEN, review
+  cursor, clocks. Command-line limits (`ferz gui --depth …`) apply to that run only.
+- **When changes apply** (also stated in each dialog tab):
+
+  | Setting | Applies |
+  |---|---|
+  | Board colours, coordinates, hints, highlights, orientation | immediately; the game is untouched |
+  | Analysis on/off, sides, depth, display | immediately; a new depth re-rates the game |
+  | Depth / move time / nodes | from the engine's next search; a running search restarts |
+  | Hash size, overhead, search features | engine-thread job after the running search; never during one |
+  | Clear hash | engine-thread job after the running search |
+  | Clock mode or time control | at once before the first move; otherwise at the next new game |
+
+## Game clock [done]
+
+- `GameClock` (pure Python) keeps both players' times from `time.monotonic`. Only the side
+  to move's clock runs. `press(colour)` charges the elapsed time, adds the increment (and the
+  initial time again after every `moves_per_period` moves of that player) and starts the
+  opponent.
+- The controller presses the clock after each move, passes `wtime/btime/winc/binc/movestogo`
+  to the engine's search, and checks for a flag fall every 50 ms. When the side to move runs
+  out, the game ends (`session.flag`: a draw if the opponent cannot mate by material, D19). A
+  running engine search is cancelled, and its late result is stale.
+- **Undo** restores both clocks to the moment the earliest taken-back move was made: time
+  already used before that move is not refunded.
+- Analysis does not affect the clocks; it is preempted while the engine thinks (D21).
+- The window shows each player's clock in its strip (white background while running, red under
+  20 s), refreshed every 100 ms while a clock runs.
 
 ## Testing
 

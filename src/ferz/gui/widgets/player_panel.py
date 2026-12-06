@@ -38,6 +38,14 @@ class PlayerPanel(QFrame):
         self.status.setMinimumWidth(120)
         self.status.hide()
         layout.addWidget(self.status)
+        self.clock = QLabel()
+        self.clock.setObjectName("clock")
+        self.clock.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.clock.setMinimumWidth(96)
+        self.clock.setFont(theme.ui_font(15, QFont.Weight.DemiBold))
+        self.clock.hide()
+        layout.addWidget(self.clock)
+        self._clock_state: tuple[bool, bool] | None = None
 
     def set_player(self, name: str, detail: str, engine: bool) -> None:
         self.name.setText(name)
@@ -62,6 +70,24 @@ class PlayerPanel(QFrame):
             self.status.style().unpolish(self.status)
             self.status.style().polish(self.status)
         self.status.show()
+
+    def set_clock(self, text: str | None, running: bool = False, low: bool = False) -> None:
+        """Show the player's clock (``None`` hides it). Running and low-time states change
+        the style; re-polished only when they change."""
+        if text is None:
+            self.clock.hide()
+            return
+        if self.clock.text() != text:
+            self.clock.setText(text)
+            self.clock.setAccessibleName(f"Clock {text}")
+        state = (running, low)
+        if state != self._clock_state:
+            self._clock_state = state
+            self.clock.setProperty("running", running)
+            self.clock.setProperty("low", low)
+            self.clock.style().unpolish(self.clock)
+            self.clock.style().polish(self.clock)
+        self.clock.show()
 
 
 def _initial_avatar(letter: str, ratio: float) -> QPixmap:

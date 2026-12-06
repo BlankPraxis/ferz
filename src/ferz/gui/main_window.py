@@ -26,11 +26,14 @@ from ferz.core.position import InvalidPositionError
 from ferz.gui import theme
 from ferz.gui.analysis_view import move_label, move_tooltip, review_text
 from ferz.gui.app import LaunchOptions
+from ferz.gui.clock import format_clock
 from ferz.gui.controller import GameController
 from ferz.gui.dialogs.game_over_dialog import GameOverChoice, GameOverDialog
 from ferz.gui.dialogs.new_game_dialog import NewGameDialog
+from ferz.gui.dialogs.settings_dialog import SettingsDialog
+from ferz.gui.preferences_store import PreferenceStore
 from ferz.gui.session import AnalysisState, GameResult, MoveRecord
-from ferz.gui.settings import EngineSettings, GameSetup
+from ferz.gui.settings import EngineSettings, GameSetup, Preferences
 from ferz.gui.widgets.board import BoardWidget
 from ferz.gui.widgets.board_area import BoardArea
 from ferz.gui.widgets.eval_bar import EvalBar
@@ -40,19 +43,29 @@ from ferz.gui.widgets.player_panel import PlayerPanel
 from ferz.gui.widgets.review_panel import ReviewPanel
 
 SIDEBAR_WIDTH = 380
+LOW_TIME_S = 20.0  # a running clock below this is shown in the warning colour
 COLOR_NAMES = {WHITE: "White", BLACK: "Black"}
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, options: LaunchOptions, controller: GameController | None = None) -> None:
+    def __init__(
+        self,
+        options: LaunchOptions,
+        controller: GameController | None = None,
+        store: PreferenceStore | None = None,
+    ) -> None:
         super().__init__()
         self.setWindowTitle("ferz — Chess")
         self.setMinimumSize(QSize(900, 620))
         self.resize(1320, 880)
-        settings = EngineSettings()
-        if options.limits is not None:
+        self.store = store or PreferenceStore()
+        self.preferences, self.settings_warnings = self.store.load()
+        settings = self.preferences.engine
+        if options.limits is not None:  # command-line limits apply to this run only
             settings = settings.with_limits(options.limits)
-        self.controller = controller or GameController(settings, parent=self)
+        self.controller = controller or GameController(
+            settings, parent=self, analysis=self.preferences.analysis
+        )
         self.confirmations = True  # tests switch modal dialogs off
 
         self._build_ui()
@@ -64,13 +77,18 @@ class MainWindow(QMainWindow):
         self._thinking_timer = QTimer(self)
         self._thinking_timer.setInterval(200)
         self._thinking_timer.timeout.connect(self._refresh_thinking)
+        self._clock_display_timer = QTimer(self)
+        self._clock_display_timer.setInterval(100)
+        self._clock_display_timer.timeout.connect(self._refresh_clocks)
 
         colour = None if options.random_color else options.player_color
         if colour is None and not options.random_color:
             colour = WHITE
         self.controller.new_game(GameSetup(colour, options.fen))
-        self.board.set_flipped(self.controller.session.human_color == BLACK)
+        self._apply_appearance(reorient=True)
         self.refresh()
+        if self.settings_warnings:
+            QTimer.singleShot(0, self._report_settings_warnings)
 
     # ------------------------------------------------------------------ construction
 
@@ -190,12 +208,15 @@ class MainWindow(QMainWindow):
         game = self.menuBar().addMenu("&Game")
         self.new_game_action = self._action("&New game…", "Ctrl+N", self.new_game)
         self.rematch_action = self._action("&Rematch", "Ctrl+Shift+N", self.rematch)
+        self.settings_action = self._action("&Settings…", "Ctrl+,", self.open_settings)
         self.undo_action = self._action("&Undo move", "Ctrl+Z", self.controller.undo)
         self.draw_action = self._action("&Claim draw", None, self.controller.claim_draw)
         self.resign_action = self._action("Re&sign", None, self.resign)
         quit_action = self._action("&Quit", "Ctrl+Q", self.close)
         for act in (self.new_game_action, self.rematch_action):
             game.addAction(act)
+        game.addSeparator()
+        game.addAction(self.settings_action)
         game.addSeparator()
         for act in (self.undo_action, self.draw_action, self.resign_action):
             game.addAction(act)
@@ -246,7 +267,9 @@ class MainWindow(QMainWindow):
     def refresh(self) -> None:
         c = self.controller
         session = c.session
-        self.board.set_state(c.board_state())
+        show_ratings = c.analysis_settings.show_ratings
+        state = c.board_state()
+        self.board.set_state(state if show_ratings else replace(state, badge=None))
 
         human_panel, engine_panel = self._panels()
         human_panel.set_player("You", COLOR_NAMES[session.human_color], engine=False)
@@ -279,7 +302,7 @@ class MainWindow(QMainWindow):
         first_side = records[0].color if records else session.side_to_move
         first_number = records[0].move_number if records else session.position.fullmove
         self.move_list.move_model.set_moves(
-            [move_cell(r) for r in records], first_side, first_number
+            [move_cell(r, show_ratings) for r in records], first_side, first_number
         )
         self.move_list.show_ply(c.display_ply, follow=not c.reviewing)
         at_start = c.display_ply == 0
@@ -292,7 +315,9 @@ class MainWindow(QMainWindow):
             self.nav_buttons[key].setEnabled(enabled)
 
         record = c.displayed_record()
+        self.review_panel.setVisible(show_ratings)
         self.review_panel.set_text(review_text(record) if record is not None else None, "")
+        self._refresh_clocks()
         self._refresh_evaluation()
         settings = c.analysis_settings
         self.analyse_action.setChecked(settings.enabled)
@@ -355,6 +380,97 @@ class MainWindow(QMainWindow):
     def _reanalyse(self) -> None:
         self.controller.reanalyse(self.controller.display_ply)
 
+    def _refresh_clocks(self) -> None:
+        clock = self.controller.clock
+        human_panel, engine_panel = self._panels()
+        if clock is None:
+            human_panel.set_clock(None)
+            engine_panel.set_clock(None)
+            self._clock_display_timer.stop()
+            return
+        session = self.controller.session
+        for panel, color in (
+            (human_panel, session.human_color),
+            (engine_panel, session.engine_color),
+        ):
+            left = clock.remaining(color)
+            running = clock.running == color
+            panel.set_clock(format_clock(left), running, running and left < LOW_TIME_S)
+        if clock.running is None:
+            self._clock_display_timer.stop()
+        elif not self._clock_display_timer.isActive():
+            self._clock_display_timer.start()
+
+    # ------------------------------------------------------------------ preferences
+
+    def current_preferences(self) -> Preferences:
+        """Preferences as in effect now (including a clock change waiting for the next game)."""
+        c = self.controller
+        return replace(
+            self.preferences,
+            engine=c.next_game_settings or c.settings,
+            analysis=c.analysis_settings,
+        )
+
+    def apply_preferences(self, preferences: Preferences) -> str:
+        """Apply and save ``preferences``; returns a short message on what happened."""
+        current = self.current_preferences()
+        reorient = preferences.appearance.orientation != current.appearance.orientation
+        self.preferences = preferences
+        notes = []
+        if preferences.analysis != current.analysis:
+            self.controller.apply_analysis_settings(preferences.analysis)
+        self._apply_appearance(reorient)  # after analysis: it decides the bar's visibility
+        engine_changed = preferences.engine != current.engine
+        if engine_changed and self.controller.apply_engine_settings(preferences.engine):
+            notes.append("The clock change applies when the next game starts.")
+        if not self.store.save(preferences):
+            notes.append(f"Could not save the settings to {self.store.location}.")
+        self.refresh()
+        return " ".join(["Applied and saved.", *notes]) if notes else "Applied and saved."
+
+    def _apply_appearance(self, reorient: bool = False) -> None:
+        a = self.preferences.appearance
+        board = self.board
+        board.set_board_theme(a.board_theme)
+        board.show_coordinates = a.show_coordinates
+        board.show_legal_moves = a.show_legal_moves
+        board.highlight_last_move = a.highlight_last_move
+        board.highlight_check = a.highlight_check
+        board.update()
+        if reorient:
+            board.set_flipped(a.flipped_for(self.controller.session.human_color))
+        self.eval_bar.setVisible(self.controller.analysis_settings.show_eval_bar)
+        self.board_area.relayout()
+
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(
+            self.current_preferences(), self.store.location, self._confirm_hash, self
+        )
+        dialog.applied.connect(lambda p: dialog.show_message(self.apply_preferences(p)))
+        dialog.clear_hash_requested.connect(self.controller.clear_hash)
+        self.settings_dialog = dialog  # reachable from tests while open
+        dialog.exec()
+
+    def _confirm_hash(self, size_mb: int) -> bool:
+        if not self.confirmations:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Large hash table",
+            f"Allocate a {size_mb} MB hash table? This much memory is reserved at once.",
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _report_settings_warnings(self) -> None:
+        if self.confirmations and self.settings_warnings:
+            QMessageBox.warning(
+                self,
+                "ferz",
+                "Some saved settings could not be used and were reset to their defaults:\n\n"
+                + "\n".join(f"• {w}" for w in self.settings_warnings[:8]),
+            )
+
     def flip_board(self) -> None:
         self.board.set_flipped(not self.board.flipped)
         self.refresh()
@@ -363,7 +479,8 @@ class MainWindow(QMainWindow):
         if not self._confirm_abandon("Start a new game?"):
             return
         session = self.controller.session
-        dialog = NewGameDialog(self.controller.settings, session.human_color, None, self)
+        c = self.controller
+        dialog = NewGameDialog(c.next_game_settings or c.settings, session.human_color, None, self)
         if dialog.exec() != NewGameDialog.DialogCode.Accepted:
             return
         self.start_game(dialog.setup(), dialog.engine_settings())
@@ -376,7 +493,13 @@ class MainWindow(QMainWindow):
         except (FenError, InvalidPositionError) as exc:
             self._show_error(f"Invalid start position: {exc}")
             return
-        self.board.set_flipped(self.controller.session.human_color == BLACK)
+        self.board.set_flipped(
+            self.preferences.appearance.flipped_for(self.controller.session.human_color)
+        )
+        if engine is not None and engine != self.preferences.engine:
+            # The opponent chosen for a new game becomes the remembered default.
+            self.preferences = replace(self.preferences, engine=self.controller.settings)
+            self.store.save(self.preferences)
         self.refresh()
 
     def rematch(self) -> None:
@@ -440,12 +563,15 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._thinking_timer.stop()
+        self._clock_display_timer.stop()
         self.controller.shutdown()
         super().closeEvent(event)
 
 
-def move_cell(record: MoveRecord) -> MoveCell:
+def move_cell(record: MoveRecord, show_ratings: bool = True) -> MoveCell:
     """The move list cell of ``record``: SAN plus its rating (or a pending marker)."""
+    if not show_ratings:
+        return MoveCell(record.san)
     a = record.analysis
     state = record.analysis_state
     pending = state in (AnalysisState.PENDING, AnalysisState.ANALYZING)

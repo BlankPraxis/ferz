@@ -12,13 +12,15 @@ import logging
 import random
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from ferz.analysis import MoveAnalysis, Score
+from ferz.core.constants import BLACK, WHITE
 from ferz.core.position import IllegalMoveError, Position
 from ferz.gui.analysis_scheduler import AnalysisRequest, AnalysisScheduler
+from ferz.gui.clock import GameClock
 from ferz.gui.runner import Priority, Report, SearchRunner
 from ferz.gui.session import AnalysisState, GameResult, GameSession, MoveRecord, PositionEval
 from ferz.gui.settings import AnalysisSettings, EngineSettings, GameSetup, SearchMode
@@ -27,6 +29,7 @@ from ferz.search.engine import Engine
 from ferz.search.limits import SearchInfo, SearchLimits, SearchResult
 
 PROGRESS_INTERVAL = 0.1  # seconds between search-progress updates sent to the GUI
+CLOCK_CHECK_MS = 50  # how often a running game clock is checked for a flag fall
 
 log = logging.getLogger(__name__)
 
@@ -75,9 +78,17 @@ class GameController(QObject):
         self.runner = runner or SearchRunner(self)
         # Created here, but used only inside runner jobs (never from the GUI thread; D17).
         self._engine = Engine(
-            hash_mb=self.settings.hash_mb, move_overhead_ms=self.settings.move_overhead_ms
+            hash_mb=self.settings.hash_mb,
+            move_overhead_ms=self.settings.move_overhead_ms,
+            config=self.settings.features,
         )
         self.session = GameSession()
+        self.clock: GameClock | None = None
+        # Clock-related settings changed during a game take effect at the next new game.
+        self.next_game_settings: EngineSettings | None = None
+        self._clock_timer = QTimer(self)
+        self._clock_timer.setInterval(CLOCK_CHECK_MS)
+        self._clock_timer.timeout.connect(self._check_clock)
         self._display_ply: int | None = None  # None: follow the live game
         self._pending: _PendingSearch | None = None
         self.last_info: SearchInfo | None = None
@@ -168,10 +179,13 @@ class GameController(QObject):
         session = GameSession(setup.fen, color)  # validates before anything is cancelled
         self._cancel_search()
         self.analysis.clear()
+        if self.next_game_settings is not None:
+            self.settings, self.next_game_settings = self.next_game_settings, None
         self.session = session
         self._display_ply = None
         self.last_info = None
         self.last_result = None
+        self._start_clock()
         engine = self._engine
         self.runner.submit(Priority.GAMEPLAY, lambda stop, report: engine.new_game())
         self.changed.emit()
@@ -189,6 +203,7 @@ class GameController(QObject):
             record = self.session.play(uci)
         except IllegalMoveError:
             return False
+        self._press_clock(record.color)
         self._display_ply = None
         self.changed.emit()
         self._after_change()  # the engine's search goes first; analysis waits behind it
@@ -202,6 +217,9 @@ class GameController(QObject):
             return
         self._cancel_search()
         self.session.undo(plies)
+        if self.clock is not None:
+            self.clock.undo(plies, self.session.side_to_move)
+            self._clock_timer.start()
         self.analysis.prune()
         self._display_ply = None
         self.changed.emit()
@@ -223,9 +241,25 @@ class GameController(QObject):
         self._announce_result()
         return True
 
-    def apply_engine_settings(self, settings: EngineSettings) -> None:
-        """Use new engine settings from the next search on. A running search is restarted."""
+    def apply_engine_settings(self, settings: EngineSettings) -> bool:
+        """Apply new opponent settings; returns True if part of them waits for a new game.
+
+        Search limits, hash, overhead and search features apply from the next search (a
+        running search with different limits is restarted). Hash resizing and feature changes
+        run as engine-thread jobs, so they never touch a table that is being searched. A change
+        of the clock (to or from clock mode, or another time control) would change the game in
+        progress, so it is kept in :attr:`next_game_settings` until the next new game.
+        """
         old = self.settings
+        clock_change = (old.uses_clock or settings.uses_clock) and (
+            old.mode != settings.mode or old.time_control != settings.time_control
+        )
+        deferred = clock_change and self.session.ply > 0 and self.session.is_active
+        if deferred:
+            self.next_game_settings = settings
+            settings = replace(settings, mode=old.mode, time_control=old.time_control)
+        else:
+            self.next_game_settings = None
         self.settings = settings
         engine = self._engine
         if settings.hash_mb != old.hash_mb:
@@ -237,10 +271,24 @@ class GameController(QObject):
                 Priority.GAMEPLAY,
                 lambda stop, report: setattr(engine, "move_overhead_ms", overhead),
             )
-        if self._pending is not None and settings.limits() != old.limits():
+        if settings.features != old.features:
+            features = settings.features
+            self.runner.submit(Priority.GAMEPLAY, lambda stop, report: engine.set_config(features))
+        if clock_change and not deferred:
+            # No move made yet: the new clock (or none) replaces the old one right away.
+            self._cancel_search()
+            self._start_clock()
+            self._after_change()
+        elif self._pending is not None and _limits_key(settings) != _limits_key(old):
             self._cancel_search()
             self._after_change()
         self.changed.emit()
+        return deferred
+
+    def clear_hash(self) -> None:
+        """Clear the opponent's transposition table (between searches, on the engine thread)."""
+        engine = self._engine
+        self.runner.submit(Priority.GAMEPLAY, lambda stop, report: engine.clear_hash())
 
     def apply_analysis_settings(self, settings: AnalysisSettings) -> None:
         """Switch analysis on/off or change its budget; queues moves that still need it."""
@@ -278,6 +326,7 @@ class GameController(QObject):
             self.changed.emit()
 
     def shutdown(self) -> None:
+        self._clock_timer.stop()
         self._cancel_search()
         self.analysis.clear()
         self.runner.shutdown()
@@ -317,7 +366,16 @@ class GameController(QObject):
     def _start_engine_search(self) -> None:
         engine = self._engine
         snapshot = self.session.position.copy()  # the worker never sees the live position
-        limits: SearchLimits = self.settings.limits()
+        limits: SearchLimits
+        if self.clock is not None:
+            clock = self.clock
+            limits = self.settings.clock_limits(
+                clock.remaining_ms(WHITE),
+                clock.remaining_ms(BLACK),
+                clock.movestogo(self.session.engine_color),
+            )
+        else:
+            limits = self.settings.limits()
 
         def job(stop: threading.Event, report: Report) -> object:
             last = 0.0
@@ -383,6 +441,7 @@ class GameController(QObject):
         else:
             try:
                 record = session.play(result.best_move)
+                self._press_clock(record.color)
             except IllegalMoveError:
                 self.changed.emit()
                 self.error.emit(f"The engine proposed an illegal move: {result.best_move}")
@@ -392,7 +451,41 @@ class GameController(QObject):
         if not session.is_active:
             self._announce_result()
 
+    # ------------------------------------------------------------------ clock
+
+    def _start_clock(self) -> None:
+        """A fresh clock for the current game when clock mode is on (else no clock)."""
+        if self.settings.uses_clock and self.session.is_active:
+            self.clock = GameClock(self.settings.time_control)
+            self.clock.start(self.session.side_to_move)
+            self._clock_timer.start()
+        else:
+            self.clock = None
+            self._clock_timer.stop()
+
+    def _press_clock(self, color: int) -> None:
+        if self.clock is None:
+            return
+        self.clock.press(color)
+        if not self.session.is_active:
+            self.clock.stop()
+
+    def _check_clock(self) -> None:
+        clock, session = self.clock, self.session
+        if clock is None or not session.is_active:
+            self._clock_timer.stop()
+            return
+        side = session.side_to_move
+        if clock.running == side and clock.flagged(side):
+            self._cancel_search()  # a late engine result is then stale (game over)
+            session.flag(side)
+            self.changed.emit()
+            self._announce_result()
+
     def _announce_result(self) -> None:
+        if self.clock is not None:
+            self.clock.stop()
+            self._clock_timer.stop()
         result: GameResult | None = self.session.result
         if result is not None:
             self.game_over.emit(result)
@@ -465,3 +558,10 @@ class GameController(QObject):
     def _on_analysis_dropped(self, request: AnalysisRequest) -> None:
         if self._analysis_valid(request):
             request.record.analysis_state = AnalysisState.UNAVAILABLE
+
+
+def _limits_key(settings: EngineSettings) -> object:
+    """What decides the opponent's next search (to know whether to restart one)."""
+    if settings.uses_clock:
+        return ("clock", settings.time_control)
+    return settings.limits()

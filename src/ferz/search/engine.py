@@ -43,6 +43,16 @@ class Engine:
         with self._lock:
             self._searcher.tt.resize(size_mb)
 
+    @property
+    def config(self) -> SearchConfig:
+        """The search feature switches in use."""
+        return self._searcher.config
+
+    def set_config(self, config: SearchConfig) -> None:
+        """Use ``config`` from the next search on (waits for a running search to finish)."""
+        with self._lock:
+            self._searcher.config = config
+
     def clear_hash(self) -> None:
         with self._lock:
             self._searcher.tt.clear()

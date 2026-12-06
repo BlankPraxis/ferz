@@ -145,12 +145,49 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
 - Known limitations: see ALGORITHMS.md "Move-quality analysis". Ratings are estimates from a
   shallow search.
 
+### Phase 14 (settings): done (2026-12-06)
+- Settings model (`gui/settings.py`):
+  - `Preferences` (appearance, opponent, analysis);
+  - `SearchMode.CLOCK` with `TimeControl` (initial, increment, moves per period);
+  - search-feature switches;
+  - display toggles for ratings and the evaluation bar.
+- Persistence: `gui/preferences.py` (JSON, schema 1, per-field validation, no pickle) and
+  `gui/preferences_store.py` (QSettings INI per user; the path is shown in the dialog). See D22.
+- Settings dialog with Board / Opponent / Analysis / Advanced tabs:
+  - Restore defaults / Cancel / Apply / OK;
+  - confirmation above 512 MB of hash;
+  - Clear hash;
+  - presets;
+  - a note per tab on when changes apply.
+- Engine: public `Engine.config` / `Engine.set_config()`, tested by matching node counts.
+- Game clock (`gui/clock.py`):
+  - monotonic, with increment, periods and undo;
+  - the controller passes the clock to the engine's search, detects flag falls, and treats
+    the engine's late result as stale;
+  - clock changes mid-game wait for the next game (D23);
+  - clocks are shown in the player strips.
+- Tests:
+  - `tests/unit/test_gui_preferences.py` (16), `test_gui_clock.py` (12, fake time);
+  - `tests/gui/test_settings.py` (22): persistence across a restart, corrupted store,
+    command-line override not saved, dialog round trip, restore defaults, hash confirmation,
+    hash and feature changes only between searches (event log), restart on new limits,
+    immediate appearance;
+  - clock games: limits passed to the engine, human and engine flag falls, timeout against a
+    bare king, deferred and immediate clock changes, undo.
+- Visual check on WSLg (clock game, every settings tab, the hash warning). It found and fixed:
+  - nearly invisible checkbox indicators;
+  - an unstyled `QDoubleSpinBox`;
+  - stock icons on dialog buttons;
+  - clipped preset buttons.
+- Bug found by tests and fixed: hiding the evaluation bar did not take effect, because the
+  appearance was applied before the analysis settings.
+
 ### Next
-Phase 14: settings dialog (board theme, coordinates, hints, highlights; engine mode/limits,
-hash with warning > 512 MB, overhead, Clear Hash; analysis on/off, depth, both sides; clocks
-with a monotonic clock and timeout), QSettings JSON persistence with a schema version,
-restore defaults, validation. `AnalysisSettings` and `EngineSettings` are already validated
-dataclasses; `controller.apply_analysis_settings` / `apply_engine_settings` apply them.
+Phase 15: polish (piece-move animation with a setting, layout and theme refinements, README
+and docs screenshots of the real app, profiling of hot GUI paths, usability fixes, accessibility
+review). Then Phase 16: packaging (`pip install ".[gui]"` in a clean venv, `pipx`, wheel
+contents, CI GUI job), version 0.2.0 when appropriate. Hosted CI and Windows remain
+unverified until the repository has a remote (needs the owner's approval).
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

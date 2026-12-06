@@ -277,3 +277,22 @@ def test_history_heuristic_orders_quiet_moves() -> None:
     ordered = searcher._order(pos.gen_legal(), 1, 0)  # ply 1: no killer for this ply
     assert ordered[0] == good
     assert ordered[-1] == pos.parse_uci("a2a3")  # penalised by the cutoff
+
+
+def test_engine_config_can_be_changed_between_searches() -> None:
+    from ferz import Engine, Position, SearchConfig, SearchLimits
+    from ferz.search.search import BASELINE_CONFIG
+
+    position = Position("r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4")
+    limits = SearchLimits(depth=3)
+    reference = Engine(hash_mb=1, config=BASELINE_CONFIG).search(position, limits)
+    engine = Engine(hash_mb=1)
+    assert engine.config == SearchConfig()
+    default = engine.search(position, limits)
+    engine.set_config(BASELINE_CONFIG)
+    engine.new_game()
+    assert engine.config == BASELINE_CONFIG
+    switched = engine.search(position, limits)
+    # Same node count as an engine built with that configuration: the switch is complete.
+    assert switched.nodes == reference.nodes != default.nodes
+    assert switched.best_move == reference.best_move

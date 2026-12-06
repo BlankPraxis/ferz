@@ -1,12 +1,18 @@
-"""Application settings: typed, validated, immutable (pure Python; persistence in Phase 14)."""
+"""Application settings: typed, validated, immutable dataclasses (pure Python, no Qt).
+
+``Preferences`` is what is saved between launches (see ``gui/preferences.py``). Each part is
+validated on construction, so an invalid value can never reach the engine or the widgets.
+"""
 
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Final
 
+from ferz.core.constants import WHITE
 from ferz.search.limits import SearchLimits
+from ferz.search.search import SearchConfig
 
 HASH_MIN_MB: Final = 1
 HASH_MAX_MB: Final = 4096  # the UCI option's range; the dialog warns above HASH_WARN_MB
@@ -19,6 +25,41 @@ class SearchMode(enum.Enum):
     DEPTH = "depth"
     MOVETIME = "movetime"
     NODES = "nodes"
+    CLOCK = "clock"  # both players on a game clock; the engine manages its own time
+
+
+CLOCK_INITIAL_MAX_S: Final = 3 * 3600
+CLOCK_INCREMENT_MAX_S: Final = 180
+CLOCK_MOVES_MAX: Final = 100
+
+
+@dataclass(frozen=True, slots=True)
+class TimeControl:
+    """``initial_s`` per player plus ``increment_s`` after each move (Fischer).
+
+    With ``moves_per_period`` > 0, each player receives ``initial_s`` again after every
+    ``moves_per_period`` of their own moves (e.g. 40 moves in 90 minutes, repeating).
+    """
+
+    initial_s: int = 300
+    increment_s: int = 2
+    moves_per_period: int = 0
+
+    def __post_init__(self) -> None:
+        if not 10 <= self.initial_s <= CLOCK_INITIAL_MAX_S:
+            raise ValueError("initial time must be 10 s .. 3 h")
+        if not 0 <= self.increment_s <= CLOCK_INCREMENT_MAX_S:
+            raise ValueError(f"increment must be 0..{CLOCK_INCREMENT_MAX_S} s")
+        if not 0 <= self.moves_per_period <= CLOCK_MOVES_MAX:
+            raise ValueError(f"moves per period must be 0..{CLOCK_MOVES_MAX}")
+
+    def describe(self) -> str:
+        """``"5+2"`` (minutes + seconds) or ``"40 moves / 90 min"``."""
+        minutes = f"{self.initial_s / 60:g}"
+        if self.moves_per_period:
+            base = f"{self.moves_per_period} moves / {minutes} min"
+            return base + (f" +{self.increment_s} s" if self.increment_s else "")
+        return f"{minutes}+{self.increment_s}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +72,10 @@ class EngineSettings:
     nodes: int = 30_000
     hash_mb: int = 32
     move_overhead_ms: int = 30
+    time_control: TimeControl = TimeControl()
+    # Search feature switches for the opponent only (Settings > Advanced). The analysis engine
+    # always uses the defaults, so ratings do not depend on this experiment.
+    features: SearchConfig = field(default_factory=SearchConfig)
 
     def __post_init__(self) -> None:
         if not 1 <= self.depth <= DEPTH_MAX:
@@ -45,11 +90,29 @@ class EngineSettings:
             raise ValueError(f"move overhead must be 0..{OVERHEAD_MAX_MS} ms")
 
     def limits(self) -> SearchLimits:
+        """The fixed per-move limit (not for :attr:`SearchMode.CLOCK`; see
+        :meth:`clock_limits`)."""
         if self.mode is SearchMode.DEPTH:
             return SearchLimits(depth=self.depth)
         if self.mode is SearchMode.MOVETIME:
             return SearchLimits(movetime=self.movetime_ms)
-        return SearchLimits(nodes=self.nodes)
+        if self.mode is SearchMode.NODES:
+            return SearchLimits(nodes=self.nodes)
+        raise ValueError("clock games need clock_limits()")
+
+    def clock_limits(self, white_ms: int, black_ms: int, movestogo: int | None) -> SearchLimits:
+        increment = self.time_control.increment_s * 1000
+        return SearchLimits(
+            wtime=max(white_ms, 1),
+            btime=max(black_ms, 1),
+            winc=increment,
+            binc=increment,
+            movestogo=movestogo,
+        )
+
+    @property
+    def uses_clock(self) -> bool:
+        return self.mode is SearchMode.CLOCK
 
     def describe(self) -> str:
         """Short human description, e.g. ``"Depth 5"`` or ``"2.0 s / move"``."""
@@ -57,7 +120,9 @@ class EngineSettings:
             return f"Depth {self.depth}"
         if self.mode is SearchMode.MOVETIME:
             return f"{self.movetime_ms / 1000:g} s / move"
-        return f"{self.nodes:,} nodes"
+        if self.mode is SearchMode.NODES:
+            return f"{self.nodes:,} nodes"
+        return f"Clock {self.time_control.describe()}"
 
     def with_limits(self, limits: SearchLimits) -> EngineSettings:
         """Settings using ``limits`` (from ``ferz gui --depth/--movetime/--nodes``)."""
@@ -86,6 +151,8 @@ class AnalysisSettings:
     enabled: bool = True
     depth: int = 6
     both_sides: bool = True  # False: only the human's moves
+    show_eval_bar: bool = True
+    show_ratings: bool = True  # badges in the move list, on the board and the review panel
 
     def __post_init__(self) -> None:
         if not ANALYSIS_DEPTH_MIN <= self.depth <= ANALYSIS_DEPTH_MAX:
@@ -111,7 +178,44 @@ PRESETS: Final = {
 
 def preset_name(settings: EngineSettings) -> str | None:
     """Name of the preset whose search limit ``settings`` uses, if any."""
+    if settings.uses_clock:
+        return None
     for name, preset in PRESETS.items():
         if preset.limits() == settings.limits():
             return name
     return None
+
+
+class Orientation(enum.Enum):
+    PLAYER = "player"  # your colour at the bottom
+    WHITE = "white"  # White at the bottom, whatever you play
+
+
+BOARD_THEME_KEYS: Final = ("meadow", "walnut", "slate")  # keys of theme.BOARD_THEMES
+
+
+@dataclass(frozen=True, slots=True)
+class AppearanceSettings:
+    board_theme: str = "meadow"
+    show_coordinates: bool = True
+    show_legal_moves: bool = True
+    highlight_last_move: bool = True
+    highlight_check: bool = True
+    orientation: Orientation = Orientation.PLAYER
+
+    def __post_init__(self) -> None:
+        if self.board_theme not in BOARD_THEME_KEYS:
+            raise ValueError(f"unknown board theme {self.board_theme!r}")
+
+    def flipped_for(self, human_color: int) -> bool:
+        """Initial orientation of a new game (Black at the bottom?)."""
+        return self.orientation is Orientation.PLAYER and human_color != WHITE
+
+
+@dataclass(frozen=True, slots=True)
+class Preferences:
+    """Everything saved between launches. The current game itself is not saved."""
+
+    appearance: AppearanceSettings = AppearanceSettings()
+    engine: EngineSettings = EngineSettings()
+    analysis: AnalysisSettings = AnalysisSettings()

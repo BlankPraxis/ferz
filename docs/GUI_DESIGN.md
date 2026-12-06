@@ -223,8 +223,8 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
   - the action buttons Flip board, Undo, Resign and Claim draw, disabled when unavailable;
   - the primary **New game** button.
 - **Menus:**
-  - Game: New game (Ctrl+N), Rematch (Ctrl+Shift+N), Undo (Ctrl+Z), Claim draw, Resign,
-    Quit (Ctrl+Q);
+  - Game: New game (Ctrl+N), Rematch (Ctrl+Shift+N), Settings (Ctrl+,), Undo (Ctrl+Z),
+    Claim draw, Resign, Quit (Ctrl+Q);
   - View: Flip board (F), Start position (Home), Previous move (←), Next move (→),
     Current position (End);
   - Analysis: Rate moves automatically, Rate both sides, Rate all unrated moves, Re-rate the
@@ -270,4 +270,26 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
 Screenshots taken on WSLg during development confirmed:
 - ratings, badges, panel and bar agree for live and reviewed positions;
 - the bar is correct with the board flipped.
+
+## Settings and clocks (Phase 14)
+
+- **Settings dialog** (Game > Settings…, Ctrl+,): four tabs, each ending with a faint note
+  saying when its changes apply.
+  - **Board:** colours (Meadow, Walnut, Slate), orientation (your colour or White at the
+    bottom), coordinates, legal-move hints, last-move and check highlights.
+  - **Opponent:** search limit (fixed depth, time per move, node count, game clock) with
+    the matching fields; Quick / Standard / Deep preset buttons, explained underneath; hash
+    with a Clear hash button and a red memory note above 512 MB; move overhead.
+  - **Analysis:** rate moves automatically, depth, rate the engine's moves too, show
+    ratings, show the evaluation bar.
+  - **Advanced:** experimental search-feature switches for the opponent, Enable all, and the
+    path of the settings file.
+  - **Buttons:** Restore defaults (fills the dialog only), Cancel, Apply (applies and saves),
+    OK (Apply and close). Button icons are removed for a text-only, calm look.
+  - A hash above 512 MB asks for confirmation before it is applied.
+- **Inputs:** checkboxes and radio buttons have themed indicators (accent fill and an original
+  white check mark, `assets/icons/check.svg`); spin boxes and combo boxes share the input
+  style.
+- **Clocks:** a rounded time box at the right of each player strip ("4:59", "1:02:03", tenths
+  under ten seconds). The running clock is light with dark text; under 20 s it turns red.
 
