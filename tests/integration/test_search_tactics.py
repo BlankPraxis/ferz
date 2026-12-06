@@ -173,3 +173,17 @@ def test_hash_and_new_game(engine: Engine) -> None:
     assert engine.search(Position(), SearchLimits(depth=2)).best_move is not None
     with pytest.raises(ValueError):
         Engine(move_overhead_ms=-1)
+
+
+def test_self_play_game_runs_to_a_legal_conclusion() -> None:
+    """Engine vs itself from the start: every move legal, game state always consistent."""
+    engine = Engine(hash_mb=4)
+    pos = Position()
+    for _ in range(300):
+        if pos.outcome(claim_draw=True) is not None:
+            break
+        result = engine.search(pos, SearchLimits(nodes=150))
+        assert result.best_move is not None and result.best_move in pos.legal_moves()
+        pos.push_uci(result.best_move)
+    pos.check_consistency()
+    assert len(pos.move_stack) > 10

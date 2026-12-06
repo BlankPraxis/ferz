@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.24"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
@@ -84,7 +84,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["PLC0415", "N802"]
+"tests/**" = ["PLC0415", "N802", "SIM905"]  # str.split() keeps UCI token lists readable
 "benchmarks/**" = ["T201", "PLC0415"]
 
 [tool.mypy]

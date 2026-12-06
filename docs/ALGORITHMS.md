@@ -82,7 +82,7 @@ yes/no question without computing the exact value. Pins are ignored.
 
 ## Time management (`ferz/search/limits.py`)
 The searcher receives two deadlines. *Soft*: no new iteration is started after it. *Hard*: the
-running iteration is aborted (checked every 1,024 nodes, `time.perf_counter`). With a clock, the
+running iteration is aborted (checked about every 5 ms: the node interval between checks adapts to the measured speed; `time.perf_counter`). With a clock, the
 target per move is `remaining / movestogo + 0.75·increment` (movestogo defaults to 30); soft =
 60 % of the target, hard = 3× the target, both capped at 40 % of the remaining time (80 % when
 `movestogo` is 1). `movetime` sets both deadlines; `infinite` sets none.

@@ -20,7 +20,7 @@ from __future__ import annotations
 import sys
 import threading
 import traceback
-from typing import TextIO
+from typing import Protocol, TextIO
 
 from ferz import __version__
 from ferz.core.perft import perft_divide
@@ -45,9 +45,17 @@ _GO_INT_PARAMS = {
 }
 
 
+class Writer(Protocol):
+    """Minimal output stream interface (``sys.stdout``, ``io.StringIO``, test collectors)."""
+
+    def write(self, text: str, /) -> int: ...
+
+    def flush(self) -> None: ...
+
+
 class UciProtocol:
-    def __init__(self, output: TextIO | None = None, engine: Engine | None = None) -> None:
-        self._out = output if output is not None else sys.stdout
+    def __init__(self, output: Writer | None = None, engine: Engine | None = None) -> None:
+        self._out: Writer = output if output is not None else sys.stdout
         self._out_lock = threading.Lock()
         self.engine = engine if engine is not None else Engine()
         self.position = Position.starting()

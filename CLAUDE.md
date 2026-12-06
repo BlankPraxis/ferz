@@ -13,12 +13,13 @@ then `docs/ARCHITECTURE.md`. Decisions with rationale live in `docs/DECISIONS.md
 ## Commands (Linux/macOS paths; on Windows use `.venv\Scripts\python`)
 ```bash
 .venv/bin/python -m pip install -e ".[dev]"     # dev install
-.venv/bin/python -m pytest                        # fast suite (excludes nothing by marker; slow tests are opt-in)
-.venv/bin/python -m pytest -m slow                # deep perft / long searches
+.venv/bin/python -m pytest                        # fast suite (~30 s); slow tests are skipped
+.venv/bin/python -m pytest -m slow                # deep perft + wheel install test (~4 min)
 .venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
 .venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .
 .venv/bin/python -m mypy
 .venv/bin/python benchmarks/benchmark_movegen.py  # see docs/BENCHMARKS.md
+.venv/bin/python benchmarks/match.py default no-lmr --movetime 100   # self-play A/B
 .venv/bin/python -m build && .venv/bin/python -m twine check dist/*
 ```
 Slow tests are marked `@pytest.mark.slow` and are deselected by default via `conftest.py`.
@@ -47,7 +48,10 @@ Slow tests are marked `@pytest.mark.slow` and are deselected by default via `con
 - Any change to movegen / make / unmake / hashing: run perft + differential tests
   (`tests/perft`, `tests/unit/test_differential.py`) before committing.
 - Any search/eval change: run the tactical suite (`tests/integration/test_search_tactics.py`)
-  and record a benchmark in `docs/BENCHMARKS.md` if performance-relevant.
+  and record a benchmark in `docs/BENCHMARKS.md` if performance-relevant. Timing on the dev
+  laptop (WSL2) is very noisy: compare versions interleaved, pinned (`taskset -c 3`), best-of-N,
+  and rely on deterministic node counts where possible. Strength claims need match results.
+- Never gate a commit on a command piped into `tail`/`grep` (it hides the exit code).
 - Bug fixes come with a regression test in `tests/regression/`.
 - Update `docs/PROGRESS.md` at the end of each work session.
 - Never publish to PyPI or push to a remote without explicit approval.

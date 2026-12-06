@@ -1,3 +1,246 @@
 # ferz
 
-A pure-Python UCI chess engine. Work in progress — see `docs/PROGRESS.md`.
+**ferz** is a chess engine written in pure Python (3.12+), with no runtime dependencies.
+It implements the classical engine toolbox: bitboard move generation, a handcrafted tapered
+evaluation, and alpha-beta search with iterative deepening, quiescence and a transposition
+table. It speaks the **Universal Chess Interface (UCI)**, so you can load it into chess GUIs.
+You can also play it in the terminal or use it as a Python library.
+
+> The *ferz* is the medieval ancestor of the queen: a modest piece that moves one square
+> diagonally. The name is a fair description of a Python engine's ambitions next to Stockfish.
+
+## Features
+
+- **Complete chess rules**: legal move generation including castling, en passant,
+  promotions/under-promotions, pins, double and discovered checks; checkmate, stalemate,
+  insufficient material, 50/75-move rules, threefold/fivefold repetition.
+- **Verified move generation**: perft matches 21 published reference positions (the standard
+  position to depth 6 = 119,060,324 nodes, Kiwipete, and special cases). Randomized
+  differential games are checked against python-chess and an independent naive generator.
+- **Search**: negamax alpha-beta (fail-soft) with principal variation search, iterative
+  deepening, aspiration windows, a bounded transposition table, quiescence search, check
+  extensions, null-move pruning, late move reductions, futility and reverse futility pruning,
+  late move pruning, and static exchange evaluation (SEE). Move ordering uses the TT move,
+  MVV-LVA, killers and history.
+- **Evaluation**: material and piece-square tables (incremental), tapered between middlegame and
+  endgame; pawn structure (passed, isolated, doubled, connected); mobility; bishop pair; rooks
+  on open files; king shelter and king attack; endgame scaling and mop-up.
+- **Time management**: depth, nodes, move time, clock + increment, moves-to-go and infinite
+  analysis. Searches can be cancelled at any time.
+- **Interfaces**: a UCI engine, a terminal game (`ferz play`), analysis and perft commands, and a
+  typed Python API.
+
+## Installation
+
+Requires Python 3.12 or newer. ferz is not published on PyPI yet, so install it from a checkout
+of this repository:
+
+```bash
+python -m pip install .
+```
+
+or as an isolated command-line application with [pipx](https://pipx.pypa.io/):
+
+```bash
+pipx install .
+```
+
+Both give you a `ferz` command. `python -m ferz` works too.
+
+## Quick start
+
+```bash
+ferz play                         # play White against the engine (depth 5)
+ferz play --color black --movetime 1000
+ferz analyze --depth 6            # analyse the starting position
+ferz analyze --fen "r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4" --depth 4
+ferz analyze --moves e2e4 e7e5 g1f3 --movetime 2000
+ferz perft --depth 5
+ferz perft --depth 3 --divide
+ferz benchmark
+ferz --help
+```
+
+In `ferz play`, enter moves in UCI coordinate notation (`e2e4`, `g1f3`, `e7e8q`; a missing
+promotion letter means a queen). `moves`, `undo`, `fen`, `help`, `resign` and `quit` are also
+available. Unicode pieces are used when the terminal supports them; `--ascii` forces ASCII.
+
+## Using ferz in a chess GUI (UCI)
+
+Running `ferz` with no arguments (or `ferz uci`) starts the UCI protocol on stdin/stdout.
+In GUIs such as Cute Chess, Arena, BanksiaGUI or En Croissant, add a new UCI engine and point
+it at the `ferz` executable. After a pipx install it is in `~/.local/bin/ferz` on Linux/macOS
+and in `%USERPROFILE%\.local\bin\ferz.exe` on Windows (`pipx list` shows where).
+
+Supported commands: `uci`, `isready`, `ucinewgame`, `position startpos|fen ... [moves ...]`,
+`go` with any combination of `depth`, `nodes`, `movetime`, `wtime`, `btime`, `winc`, `binc`,
+`movestogo`, `mate` and `infinite`, plus `stop` and `quit`. Mate scores are reported as
+`score mate N`. Options:
+
+| Option | Type | Default | Meaning |
+|---|---|---|---|
+| `Hash` | spin 1–4096 | 16 | transposition table size in MB (see note below) |
+| `Clear Hash` | button | | empty the transposition table |
+| `Move Overhead` | spin 0–5000 | 30 | ms subtracted from the time budget for GUI/network lag |
+
+Not supported: `searchmoves` (ignored with an `info string`), pondering, MultiPV, Chess960.
+Debug extensions: `d` (board, FEN, hash), `eval`, and `go perft N`.
+
+Python objects carry significant overhead, so the transposition table's entry count is
+derived from a conservative estimate of about 96 bytes per entry. Actual memory use is of the
+order of the configured size, not exactly it.
+
+## Python API
+
+```python
+from ferz import Engine, Position, SearchLimits
+
+position = Position.starting()  # or Position.from_fen("...")
+position.push_uci("e2e4")
+position.push_uci("e7e5")
+
+engine = Engine(hash_mb=32)
+result = engine.search(position, SearchLimits(depth=6))
+print(result.best_move)  # e.g. 'g1f3'
+print(result.score, result.mate)  # centipawns for the side to move; mate in N or None
+print(result.depth, result.nodes, result.nps)
+print(result.principal_variation)  # list of UCI moves (verified legal)
+
+# Time-limited and cancellable searches, with progress callbacks:
+import threading
+
+stop = threading.Event()
+result = engine.search(
+    position,
+    SearchLimits(movetime=1000),  # or wtime/btime/winc/binc/movestogo, nodes, infinite
+    on_info=lambda info: print(info.depth, info.score, info.pv),
+    stop_event=stop,
+)
+
+# Rules and position utilities
+position.legal_moves()  # ['a7a6', 'a7a5', ...]
+position.is_check(), position.is_checkmate(), position.is_stalemate()
+position.outcome(claim_draw=True)  # Outcome(termination=..., winner=...) or None
+position.fen()
+position.pop()  # undo the last move
+
+from ferz import evaluate, perft
+
+evaluate(position)  # static evaluation, side-to-move relative
+perft(Position(), 4)  # 197281
+```
+
+Invalid FEN raises `FenError`; syntactically valid but illegal positions raise
+`InvalidPositionError`; illegal or malformed moves raise `IllegalMoveError`. All three are
+`ValueError` subclasses. Searches never modify the `Position` you pass in.
+
+The fast internal methods (`gen_legal`, `make`, `unmake`, integer-encoded moves) are also
+available for performance-sensitive code. They skip validation; see `docs/ARCHITECTURE.md`.
+
+## Architecture
+
+```
+src/ferz/
+├── core/          board representation, attack tables, legal movegen, make/unmake,
+│                  Zobrist hashing, FEN, perft            (no dependency on search/UCI)
+├── evaluation/    piece-square tables, weights, tapered evaluator
+├── search/        alpha-beta search, ordering/SEE, transposition table, limits/time, Engine
+├── protocols/     UCI front end (worker thread per search)
+├── play.py        terminal game
+└── cli.py         argparse command-line interface
+```
+
+The board is a hybrid of 12 piece bitboards (Python ints) and a 64-square mailbox. Slider
+attacks come from per-square dictionaries keyed by masked occupancy. Moves are plain ints.
+The design choices and their trade-offs are recorded in `docs/DECISIONS.md`; the algorithms
+are explained in `docs/ALGORITHMS.md`.
+
+### How ferz differs from Stockfish
+
+Stockfish is a C++ engine with an NNUE neural-network evaluation, multithreaded lazy-SMP
+search, magic bitboards, and years of SPRT-tested tuning. It searches tens of millions of
+nodes per second per core. ferz uses the same family of classical ideas, but:
+
+- it is single-threaded pure Python and searches roughly **6–14 thousand nodes per second**,
+  about three orders of magnitude slower;
+- its evaluation is a small handcrafted function, not a neural network, and its weights are
+  hand-chosen rather than machine-tuned;
+- it has no opening book, no endgame tablebases, and no pondering.
+
+ferz reliably finds short forced mates and simple tactics, and it plays coherent
+positional moves at a few seconds per move. It is still far weaker than modern engines.
+**No Elo rating is claimed**, because ferz has not been rated against calibrated opponents.
+
+## Performance
+
+Measured on an Intel i7-11800H laptop (WSL2, Python 3.12.3). Timings on this machine vary
+by ±30 % between runs. See `docs/BENCHMARKS.md` for the methodology and full tables.
+
+| Benchmark | Result |
+|---|---|
+| Perft (bulk-counted leaves) | ≈ 0.8–1.3 M nodes/s |
+| Legal move generation | ≈ 57 k positions/s (1.7 M moves/s) |
+| Static evaluation | ≈ 30 k evaluations/s (pawn cache warm) |
+| Search | ≈ 6–14 k nodes/s; depth 5–8 in 3 s on the benchmark positions |
+| Feature ablation, depth 4 | full search uses 50× fewer nodes than plain alpha-beta |
+
+Self-play results (100 ms per move, 20 balanced openings with colours reversed) are in
+`docs/BENCHMARKS.md`. For example, the full evaluation scored 65 % against a material +
+piece-square-table evaluation over 40 games. The pruning ablations (null move, LMR, futility)
+are statistically inconclusive at the game counts run so far.
+
+## Development
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"       # Windows: .venv\Scripts\python
+.venv/bin/python -m pytest                        # fast suite
+.venv/bin/python -m pytest -m slow                # deep perft (several minutes)
+.venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
+.venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .
+.venv/bin/python -m mypy                          # strict mode
+```
+
+Benchmarks:
+
+```bash
+.venv/bin/python benchmarks/benchmark_movegen.py
+.venv/bin/python benchmarks/benchmark_evaluation.py
+.venv/bin/python benchmarks/benchmark_search.py ablation --depth 4
+.venv/bin/python benchmarks/benchmark_search.py fixed-depth --depth 6
+.venv/bin/python benchmarks/benchmark_search.py fixed-time --movetime 2000
+.venv/bin/python benchmarks/match.py default material-pst --movetime 100
+```
+
+Building distributions:
+
+```bash
+.venv/bin/python -m build
+.venv/bin/python -m twine check dist/*
+```
+
+See `docs/DEVELOPMENT.md` for details, `docs/ROADMAP.md` for planned work and
+`docs/PROGRESS.md` for the current state. python-chess is used **only in tests**, as a
+reference oracle.
+
+## Known limitations
+
+- Pure-Python speed limits search depth. Deep tactics beyond the horizon can be missed.
+- Dead positions are recognised only by material (bare kings, a single minor piece, and
+  same-coloured bishops). Blocked-pawn fortresses are not detected.
+- Threefold repetition is claimable only when the current position has occurred three times.
+  Claims "on the next move" are not offered.
+- The transposition table ignores repetition history (the usual graph-history interaction
+  caveat).
+- Not supported: Chess960, pondering, MultiPV, `searchmoves`, opening books, tablebases.
+
+## Future improvements
+
+- Texel tuning of evaluation weights on a labelled position set; SPRT-based match testing.
+- Counter-move and continuation history, singular extensions, internal iterative reductions.
+- Optional compiled acceleration (mypyc / C extension) of move generation and evaluation.
+- Opening book and Syzygy tablebase probing.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

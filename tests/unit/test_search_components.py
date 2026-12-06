@@ -246,3 +246,34 @@ def test_mate_in_moves_conversion() -> None:
     assert mate_in_moves(-(MATE - 4)) == -2
     assert mate_in_moves(-MATE) == 0
     assert mate_in_moves(250) is None
+
+
+# ------------------------------------------------------------------ move ordering
+
+
+def test_move_ordering_priorities() -> None:
+    # Nxb5 wins an undefended rook; Nxd5 and Qxd5 lose material to exd5.
+    pos = Position("4k3/8/4p3/1r1p4/8/2N5/8/3QK1B1 w - - 0 1")
+    searcher = Searcher()
+    searcher.pos = pos
+    tt_move = pos.parse_uci("e1f2")
+    killer = pos.parse_uci("g1h2")
+    searcher.killers[0] = [killer, 0]
+    ordered = searcher._order(pos.gen_legal(), 0, tt_move)
+    assert sorted(ordered) == sorted(pos.gen_legal())
+    assert ordered[0] == tt_move
+    assert ordered[1] == pos.parse_uci("c3b5")  # winning capture
+    assert ordered[2] == killer  # killer before other quiet moves
+    # Losing captures last, the cheaper attacker first (MVV-LVA within the bad captures).
+    assert ordered[-2:] == [pos.parse_uci("c3d5"), pos.parse_uci("d1d5")]
+
+
+def test_history_heuristic_orders_quiet_moves() -> None:
+    pos = Position()
+    searcher = Searcher()
+    searcher.pos = pos
+    good = pos.parse_uci("b1c3")
+    searcher._update_quiet_stats(good, 0, 6, [pos.parse_uci("a2a3")])
+    ordered = searcher._order(pos.gen_legal(), 1, 0)  # ply 1: no killer for this ply
+    assert ordered[0] == good
+    assert ordered[-1] == pos.parse_uci("a2a3")  # penalised by the cutoff

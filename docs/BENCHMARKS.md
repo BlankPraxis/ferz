@@ -62,3 +62,67 @@ Observations:
 
 Profile (cProfile, depth 6, CPW position 6): `evaluate` ≈ 33 % of time, `see_ge` ≈ 15 %,
 move generation ≈ 16 %, move ordering ≈ 7 %. These are the Phase 6 optimisation targets.
+
+## 4. Optimisation: evaluation cache + single-pass quiescence ordering (commit 078984c)
+
+Changes: bounded static-eval cache keyed by Zobrist hash; quiescence prunes and orders captures
+in one pass and runs SEE only when the attacker is worth more than the victim; SEE collects
+attackers of both colours with one lookup.
+
+Wall-clock timing on this laptop is noisy (the same run varied 7.3–13.8 s), so the comparison
+was run **interleaved, pinned to one core (`taskset -c 3`), 5 rounds**, `benchmark_search.py
+fixed-depth --depth 5` (6 positions, fresh TT):
+
+| Version | Nodes (deterministic) | Best time | Median time |
+|---|---:|---:|---:|
+| before (15fbb5b) | 27,329 | 2.55 s | 2.84 s |
+| after | 28,757 | 2.11 s | 2.61 s |
+
+Per-node cost fell by ~20 % (best-of-5); total time by 8–17 %. Node count rose 5 % because
+delta pruning now uses the alpha at quiescence-node entry rather than the running alpha.
+Eval-cache hit rate at depth 7 on CPW position 6: 33.5 % (16,913 lookups, 11,240 evaluations).
+
+## 5. Self-play matches (`benchmarks/match.py`)
+
+20 balanced openings (4–6 plies), each played with both colours. Adjudication: both sides'
+scores beyond ±1000 cp for 4 plies, or the rules (including claimable draws). Elo estimates use
+a normal approximation; the 95 % confidence intervals are wide at these game counts, so only
+the first result is statistically meaningful.
+
+| Match | Time control | Games | Result (first variant) | Score | Elo (95 % CI) |
+|---|---|---:|---|---:|---|
+| full eval vs material + PST only | 100 ms/move | 40 | +24 =4 −12 | 0.650 | +108 (+6 … +231) |
+| default vs no null move | 100 ms/move | 80 | +34 =13 −33 | 0.506 | +4 (−67 … +76) |
+| default vs no LMR | 100 ms/move | 80 | +25 =21 −34 | 0.444 | −39 (−108 … +26) |
+| default vs no futility/LMP | 100 ms/move | 80 | +33 =11 −36 | 0.481 | −13 (−86 … +59) |
+| default vs no aspiration | 100 ms/move | 80 | +39 =14 −27 | 0.575 | +53 (−17 … +126) |
+
+The full-eval match ran on revision 15fbb5b; the others on 078984c (part of the time
+concurrently with a test run, which adds noise but affects both sides equally). At 100 ms/move
+ferz reaches only depth 3–4, where selective pruning matters least.
+
+## 6. Transposition-table memory (tracemalloc)
+
+`TranspositionTable(16)` has 131,072 slots (power of two below 16 MiB / 96 B). With every slot
+filled with a distinct key and realistic data, traced memory is **10.47 MiB = 83.8 bytes per
+entry** (2.0 MiB for the two empty lists, the rest for the 64-bit key and packed-data int
+objects). The 96-byte sizing estimate is therefore conservative: a `Hash` setting of N MB
+uses at most ≈ 0.66·N MiB once full (rounding down to a power of two can reduce it further).
+
+| default vs no LMR (re-run) | 300 ms/move | 160 | +66 =33 −61 | 0.516 | +11 (−37 … +60) |
+
+The re-run at a longer time control (revision 078984c, nothing else running) did not reproduce
+the −39 of the 100 ms match; LMR is kept (see `docs/DECISIONS.md` D12).
+
+## 7. Depth under a fixed time (`benchmark_search.py fixed-time --movetime 3000`) — 078984c-dirty
+
+| Position | Depth | Seldepth | Nodes | NPS | Best |
+|---|---:|---:|---:|---:|---|
+| startpos | 7 | 20 | 25,822 | 8,601 | g1f3 |
+| italian | 7 | 16 | 28,287 | 9,419 | b1c3 |
+| kiwipete | 5 | 23 | 21,650 | 7,213 | e2a6 |
+| middlegame | 6 | 15 | 18,321 | 6,105 | c3d5 |
+| endgame | 8 | 16 | 25,828 | 8,597 | b4f4 |
+| rook-ending | 6 | 13 | 21,790 | 7,259 | g2f3 |
+
+This run was on the slow end of this machine's range (compare 10–14 k NPS in §4).

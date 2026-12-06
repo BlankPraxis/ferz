@@ -23,7 +23,7 @@ re-check before any publication).
   attacks with a handful of AND operations, and compute pins/checks cheaply. The mailbox gives
   O(1) "what is on this square" (captures, move ordering, unmake) without scanning 12 bitboards.
 - Tradeoff: two structures to keep in sync; make/unmake must update both. Guarded by
-  `Position.validate()` and make/unmake round-trip tests.
+  `Position.check_consistency()` and make/unmake round-trip tests.
 
 ## D4. Slider attacks: precomputed per-square dictionaries keyed by masked occupancy
 - Bishops: one dict per square keyed by `occ & bishop_mask[sq]` (relevant-occupancy mask,
@@ -66,7 +66,7 @@ from the package so there is no cycle.
 
 ## D9. Concurrency model for UCI
 The main thread reads stdin; each `go` starts a daemon worker thread that searches a *copy* of the
-current position. Cancellation is a `threading.Event` polled by the search every 1,024 nodes.
+current position. Cancellation is a `threading.Event` polled by the search about every 5 ms (the node interval adapts to the search speed).
 Output goes through a single locked writer that flushes after every line. A worker emits
 `bestmove` exactly once; a new `go`/`position`/`ucinewgame`/`quit` first stops and joins the
 previous worker, so stale results can never interleave with a new search.
@@ -74,3 +74,27 @@ previous worker, so stale results can never interleave with a new search.
   CPU-bound and would block the loop).
 - With the GIL the reader thread still gets scheduled (default 5 ms switch interval) while it
   blocks in `readline`, so `stop`/`isready` stay responsive.
+
+## D10. Static-evaluation cache in the searcher
+A dict keyed by the Zobrist hash, cleared wholesale at 65,536 entries.
+- Alternatives: fixed-size array indexed by `hash & mask` (needs key verification, more code);
+  storing the static eval in the transposition table (the TT is keyed and replaced by search
+  needs, so evals would be evicted unpredictably).
+- Rationale: a dict lookup costs ~50 ns against ~30 µs for an evaluation; measured hit rate
+  33 % at depth 7. Wholesale clearing is crude but bounded and branch-free.
+- Tradeoff: a ~7 MB memory ceiling; the cache is tied to one evaluator (cleared by `new_game`).
+
+## D11. Adaptive cancellation checks
+The searcher consults the clock and the stop event when the node counter reaches a threshold;
+the next threshold is chosen from the measured speed so checks happen roughly every 5 ms
+(between 8 and 1,024 nodes). A fixed 1,024-node interval overran `movetime` by hundreds of
+milliseconds on slow or heavily loaded machines (regression test
+`tests/regression/test_regressions.py::test_deadline_is_respected_by_slow_searches`).
+
+## D12. Evidence policy for search/eval features
+Features are kept when they (a) pass the tactical suite and (b) do not lose measurably in
+self-play. With pure-Python speed, games at practical test time controls reach only depth
+3–6, and 80–160-game matches have ±60–100 Elo error bars. Pruning features whose matches are
+inconclusive are kept because they reduce node counts by large, deterministic factors
+(`docs/BENCHMARKS.md` §3) and because their benefit is known to grow with depth; this is
+recorded as a limitation rather than a demonstrated gain.

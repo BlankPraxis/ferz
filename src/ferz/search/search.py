@@ -59,6 +59,10 @@ _SCORE_QUIET: Final = 1_000_000  # + history (bounded to +-HISTORY_MAX)
 _SCORE_BAD_CAPTURE: Final = 100_000
 HISTORY_MAX: Final = 16384
 EVAL_CACHE_SIZE: Final = 1 << 16
+CHECK_PERIOD: Final = 0.005
+"""Target seconds between stop/deadline checks (the node interval adapts to the speed)."""
+CHECK_MIN: Final = 8
+CHECK_MAX: Final = 1024
 
 _RFP_MARGIN: Final = 85
 _FUTILITY_MARGIN: Final = (0, 140, 280)
@@ -191,7 +195,7 @@ class Searcher:
         self._hard_deadline = None if budget.hard is None else self._start + budget.hard
         soft_deadline = None if budget.soft is None else self._start + budget.soft
         self._node_limit = limits.nodes
-        self._next_check = min(1024, limits.nodes) if limits.nodes else 1024
+        self._next_check = min(CHECK_MIN, limits.nodes) if limits.nodes else CHECK_MIN
         self.tt.new_search()
         for ply_killers in self.killers:
             ply_killers[0] = ply_killers[1] = 0
@@ -319,17 +323,29 @@ class Searcher:
         return data & _MOVE_MASK if data is not None else 0
 
     def _checkpoint(self) -> None:
-        """Called every ~1024 nodes (and exactly at a node limit): raise if we must stop."""
+        """Check stop conditions; called when ``nodes`` reaches ``_next_check``.
+
+        The interval adapts to the measured speed so the clock is consulted roughly every
+        ``CHECK_PERIOD`` seconds whether the search runs at 1k or 50k nodes per second.
+        A node limit is always hit exactly.
+        """
         if self._stop is not None and self._stop.is_set():
             raise SearchAborted
-        if self._hard_deadline is not None and time.perf_counter() >= self._hard_deadline:
+        now = time.perf_counter()
+        if self._hard_deadline is not None and now >= self._hard_deadline:
             raise SearchAborted
+        elapsed = now - self._start
+        interval = int(self.nodes / elapsed * CHECK_PERIOD) if elapsed > 0 else CHECK_MIN
+        if interval < CHECK_MIN:
+            interval = CHECK_MIN
+        elif interval > CHECK_MAX:
+            interval = CHECK_MAX
         if self._node_limit is not None:
             if self.nodes >= self._node_limit:
                 raise SearchAborted
-            self._next_check = min(self.nodes + 1024, self._node_limit)
+            self._next_check = min(self.nodes + interval, self._node_limit)
         else:
-            self._next_check = self.nodes + 1024
+            self._next_check = self.nodes + interval
 
     # ------------------------------------------------------------------------ ordering
 
