@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -12,8 +13,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ferz import __version__
+from ferz import Position, __version__
+from ferz.core.move import move_from, move_to
 from ferz.gui.app import LaunchOptions
+from ferz.gui.widgets.board import BoardState, BoardWidget
 
 
 class MainWindow(QMainWindow):
@@ -31,9 +34,15 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(18, 14, 18, 18)
         layout.setSpacing(18)
 
-        self.board_area = QFrame()
-        self.board_area.setObjectName("card")
-        layout.addWidget(self.board_area, stretch=1)
+        # Phase 10: the board plays both sides locally; Phase 11 replaces this with the
+        # game controller (human vs engine).
+        self.position = Position.from_fen(options.fen) if options.fen else Position.starting()
+        self.board = BoardWidget()
+        self.board.move_requested.connect(self._play)
+        layout.addWidget(self.board, stretch=1)
+        flip = QShortcut(QKeySequence("F"), self)
+        flip.activated.connect(self._flip)
+        self._refresh()
 
         sidebar = QFrame()
         sidebar.setObjectName("card")
@@ -49,3 +58,18 @@ class MainWindow(QMainWindow):
         layout.addWidget(sidebar)
 
         self.setCentralWidget(central)
+
+    def _play(self, uci: str) -> None:
+        self.position.push_uci(uci)
+        self._refresh()
+
+    def _flip(self) -> None:
+        self.board.set_flipped(not self.board.flipped)
+
+    def _refresh(self) -> None:
+        stack = self.position.move_stack
+        last = (move_from(stack[-1]), move_to(stack[-1])) if stack else None
+        interactive = self.position.outcome() is None
+        self.board.set_state(
+            BoardState.from_position(self.position, interactive=interactive, last_move=last)
+        )

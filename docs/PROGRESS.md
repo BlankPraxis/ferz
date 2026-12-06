@@ -35,9 +35,31 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
     `QWidget.grab()` capture;
   - the fast suite, ruff and mypy pass.
 
+### Phase 10 (board): done (2026-12-06)
+- `ferz.gui.geometry` does the Qt-free coordinate mapping (18 unit tests).
+- `BoardWidget` covers:
+  - painting and the cached piece pixmaps;
+  - highlights for the last move, selection, check and drop target;
+  - coordinates inside the edge squares;
+  - legal-move dots and capture rings;
+  - click-to-move, drag-and-drop and the promotion chooser;
+  - Esc and right-click to cancel.
+- Tests: 21 offscreen GUI tests. They check pixel colours for orientation and the empty
+  origin square while dragging, and they cover click-to-move, reselection, view-only mode,
+  castling, drag, illegal drops, drops outside the board, cancelling a drag when the state
+  changes, promotion to every piece, promotion by drag on a flipped board, and cancelling a
+  promotion.
+- Visual check:
+  - On WSLg with Wayland, I took a `grab()` of the real window after an opening and looked
+    at the highlights and hints.
+  - I also rendered and inspected the promotion chooser in both orientations, the check
+    glow, and a quality badge. The badge clipping at the board edge was found and fixed
+    this way.
+- The window temporarily lets one person play both sides; Phase 11 replaces this.
+
 ### Next
-Phase 10: the board widget (rendering, coordinate mapping, click and drag input, legal-move
-hints, promotion chooser).
+Phase 11: `GameSession` (pure Python), `SearchRunner` (single worker thread), `GameController`
+(turns, stale-result checks), and new game, undo, restart, resign and game over.
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

@@ -1,0 +1,504 @@
+"""The chessboard widget: painting, pointer input and the promotion chooser.
+
+The widget is a *view*. It shows a :class:`BoardState` given to it and reports the user's move
+attempts through :attr:`BoardWidget.move_requested` (a UCI string). It never decides legality:
+the set of moves it lets the user make is exactly ``BoardState.legal_moves``, which the controller
+fills from ``Position.legal_moves()``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QFont,
+    QImage,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPaintEvent,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication, QSizePolicy, QWidget
+
+from ferz.core.constants import SQUARE_NAMES
+from ferz.core.position import Position
+from ferz.gui import theme
+from ferz.gui.assets import piece_asset_name, read_asset
+from ferz.gui.geometry import BoardGeometry, cell_to_square, promotion_cells
+from ferz.gui.widgets.annotations import QUALITY_SYMBOLS
+
+PROMOTION_CHOICES = "qnrb"  # display order in the chooser
+_PROMOTION_TYPES = {"q": 5, "n": 2, "r": 4, "b": 3}
+
+
+@dataclass(frozen=True, slots=True)
+class BoardState:
+    """Everything the board shows.
+
+    ``pieces``: 64 piece codes (``type | colour << 3``, 0 = empty) indexed by square.
+    ``legal_moves``: UCI moves the user may make; empty means the board is view-only.
+    ``badge``: optional move-quality annotation ``(square, quality key)`` for history review.
+    """
+
+    pieces: tuple[int, ...]
+    legal_moves: frozenset[str] = frozenset()
+    last_move: tuple[int, int] | None = None
+    check_square: int | None = None
+    badge: tuple[int, str] | None = None
+
+    @classmethod
+    def from_position(
+        cls,
+        position: Position,
+        *,
+        interactive: bool = False,
+        last_move: tuple[int, int] | None = None,
+        badge: tuple[int, str] | None = None,
+    ) -> BoardState:
+        check = position.king_square(position.side) if position.in_check() else None
+        moves = frozenset(position.legal_moves()) if interactive else frozenset()
+        return cls(tuple(position.board), moves, last_move, check, badge)
+
+
+class PieceRenderer:
+    """Renders piece SVGs to pixmaps and caches them per (piece, pixel size)."""
+
+    def __init__(self) -> None:
+        self._renderers: dict[int, QSvgRenderer] = {}
+        self._cache: dict[tuple[int, int], QPixmap] = {}
+
+    def renderer(self, piece: int) -> QSvgRenderer:
+        renderer = self._renderers.get(piece)
+        if renderer is None:
+            data = read_asset("pieces", piece_asset_name(piece))
+            renderer = QSvgRenderer(QByteArray(data))
+            if not renderer.isValid():
+                raise RuntimeError(f"invalid piece asset {piece_asset_name(piece)}")
+            self._renderers[piece] = renderer
+        return renderer
+
+    def pixmap(self, piece: int, size: float, ratio: float) -> QPixmap:
+        """Pixmap of ``piece`` for a ``size`` x ``size`` logical-pixel square."""
+        device = max(round(size * ratio), 1)
+        key = (piece, device)
+        cached = self._cache.get(key)
+        if cached is not None:
+            return cached
+        if len(self._cache) > 96:  # sizes change while resizing; keep the cache bounded
+            self._cache.clear()
+        image = QImage(device, device, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        self.renderer(piece).render(painter, QRectF(0, 0, device, device))
+        painter.end()
+        pixmap = QPixmap.fromImage(image)
+        pixmap.setDevicePixelRatio(ratio)
+        self._cache[key] = pixmap
+        return pixmap
+
+
+class BoardWidget(QWidget):
+    """Custom-painted, resizable chessboard with click-to-move and drag-and-drop."""
+
+    move_requested = Signal(str)  # a UCI move taken from BoardState.legal_moves
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setMinimumSize(QSize(256, 256))
+        self.setAccessibleName("Chess board")
+        self._state = BoardState.from_position(Position.starting())
+        self._flipped = False
+        self._board_theme = theme.BOARD_THEMES[theme.DEFAULT_BOARD_THEME]
+        self.show_coordinates = True
+        self.show_legal_moves = True
+        self.highlight_last_move = True
+        self.highlight_check = True
+        self._renderer = PieceRenderer()
+        # Interaction state (all cleared by cancel_interaction).
+        self._selected: int | None = None
+        self._press_square: int | None = None
+        self._press_pos: QPointF | None = None
+        self._press_was_selected = False
+        self._drag_pos: QPointF | None = None
+        self._promotion: tuple[int, int] | None = None  # (from, to) awaiting a piece choice
+
+    # ------------------------------------------------------------------ public API
+
+    @property
+    def state(self) -> BoardState:
+        return self._state
+
+    def set_state(self, state: BoardState) -> None:
+        """Show ``state``. Any selection, drag or pending promotion is cancelled if it changed."""
+        if state == self._state:
+            return
+        if state.pieces != self._state.pieces or state.legal_moves != self._state.legal_moves:
+            self._reset_interaction()
+        self._state = state
+        self.update()
+
+    @property
+    def flipped(self) -> bool:
+        """True when Black is shown at the bottom."""
+        return self._flipped
+
+    def set_flipped(self, flipped: bool) -> None:
+        if flipped != self._flipped:
+            self._flipped = flipped
+            self._reset_interaction()
+            self.update()
+
+    def set_board_theme(self, key: str) -> None:
+        self._board_theme = theme.BOARD_THEMES.get(key, theme.BOARD_THEMES["meadow"])
+        self.update()
+
+    def cancel_interaction(self) -> None:
+        """Drop any selection, drag in progress or open promotion chooser."""
+        self._reset_interaction()
+        self.update()
+
+    @property
+    def selected_square(self) -> int | None:
+        return self._selected
+
+    @property
+    def promotion_pending(self) -> bool:
+        return self._promotion is not None
+
+    @property
+    def dragging(self) -> bool:
+        return self._drag_pos is not None
+
+    def board_geometry(self) -> BoardGeometry:
+        return BoardGeometry.fit(self.width(), self.height(), self._flipped)
+
+    def square_center(self, square: int) -> QPoint:
+        """Widget coordinates of the centre of ``square`` (used by tests and animations)."""
+        x, y = self.board_geometry().square_center(square)
+        return QPoint(int(x), int(y))
+
+    def promotion_choice_center(self, letter: str) -> QPoint:
+        """Centre of the chooser cell for promotion piece ``letter`` (one of ``qnrb``)."""
+        if self._promotion is None:
+            raise RuntimeError("no promotion pending")
+        g = self.board_geometry()
+        col, row = promotion_cells(self._promotion[1], self._flipped)[
+            PROMOTION_CHOICES.index(letter)
+        ]
+        return QPoint(int(g.x + (col + 0.5) * g.square), int(g.y + (row + 0.5) * g.square))
+
+    def sizeHint(self) -> QSize:
+        return QSize(640, 640)
+
+    # ------------------------------------------------------------------ move bookkeeping
+
+    def _movable_squares(self) -> set[int]:
+        return {SQUARE_NAMES.index(m[:2]) for m in self._state.legal_moves}
+
+    def _targets(self, square: int | None) -> set[int]:
+        if square is None:
+            return set()
+        name = SQUARE_NAMES[square]
+        return {SQUARE_NAMES.index(m[2:4]) for m in self._state.legal_moves if m[:2] == name}
+
+    def _attempt(self, from_sq: int, to_sq: int) -> None:
+        prefix = SQUARE_NAMES[from_sq] + SQUARE_NAMES[to_sq]
+        options = sorted(m for m in self._state.legal_moves if m[:4] == prefix)
+        self._selected = None
+        if len(options) > 1:  # a promotion: four legal moves differing only in the piece
+            self._promotion = (from_sq, to_sq)
+        elif options:
+            self.move_requested.emit(options[0])
+        self.update()
+
+    def _reset_interaction(self) -> None:
+        self._selected = None
+        self._press_square = None
+        self._press_pos = None
+        self._drag_pos = None
+        self._promotion = None
+        self.unsetCursor()
+
+    # ------------------------------------------------------------------ input
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        pos = event.position()
+        if event.button() == Qt.MouseButton.RightButton:
+            self.cancel_interaction()
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._promotion is not None:
+            self._click_promotion(pos)
+            return
+        square = self.board_geometry().square_at(pos.x(), pos.y())
+        if square is None or not self._state.legal_moves:
+            self._selected = None
+            self.update()
+            return
+        if self._selected is not None and square in self._targets(self._selected):
+            self._attempt(self._selected, square)
+            return
+        if square in self._movable_squares():
+            self._press_was_selected = self._selected == square
+            self._selected = square
+            self._press_square = square
+            self._press_pos = pos
+        else:
+            self._selected = None
+        self.update()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position()
+        if self._press_square is not None and self._press_pos is not None:
+            if self._drag_pos is None:
+                moved = (pos - self._press_pos).manhattanLength()
+                if moved >= QApplication.startDragDistance():
+                    self._drag_pos = pos
+                    self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            else:
+                self._drag_pos = pos
+            if self._drag_pos is not None:
+                self.update()
+            return
+        self._update_hover_cursor(pos)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self._press_square is None:
+            return
+        origin = self._press_square
+        pos = event.position()
+        if self._drag_pos is not None:
+            target = self.board_geometry().square_at(pos.x(), pos.y())
+            self._drag_pos = None
+            if target is not None and target in self._targets(origin):
+                self._attempt(origin, target)
+            elif target != origin:
+                self._selected = None  # dropped elsewhere: the piece returns, selection ends
+        elif self._press_was_selected:
+            self._selected = None  # second click on the selected piece deselects it
+        self._press_square = None
+        self._press_pos = None
+        self._update_hover_cursor(pos)
+        self.update()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Escape and (
+            self._selected is not None or self._promotion is not None or self.dragging
+        ):
+            self.cancel_interaction()
+            return
+        super().keyPressEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._drag_pos is None:
+            self.unsetCursor()
+
+    def _update_hover_cursor(self, pos: QPointF) -> None:
+        square = self.board_geometry().square_at(pos.x(), pos.y())
+        on_target = square is not None and square in self._targets(self._selected)
+        if self._promotion is not None or on_target:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        elif square is not None and square in self._movable_squares():
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
+
+    def _click_promotion(self, pos: QPointF) -> None:
+        assert self._promotion is not None
+        from_sq, to_sq = self._promotion
+        g = self.board_geometry()
+        cells = promotion_cells(to_sq, self._flipped)
+        col = int((pos.x() - g.x) // g.square)
+        row = int((pos.y() - g.y) // g.square)
+        self._promotion = None
+        if (col, row) in cells:
+            letter = PROMOTION_CHOICES[cells.index((col, row))]
+            move = SQUARE_NAMES[from_sq] + SQUARE_NAMES[to_sq] + letter
+            if move in self._state.legal_moves:
+                self.move_requested.emit(move)
+        self.update()
+
+    # ------------------------------------------------------------------ painting
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        g = self.board_geometry()
+        board_rect = QRectF(g.x, g.y, g.size, g.size)
+        clip = QPainterPath()
+        clip.addRoundedRect(board_rect, 6, 6)
+        painter.save()
+        painter.setClipPath(clip)
+        self._paint_squares(painter, g)
+        self._paint_highlights(painter, g)
+        if self.show_coordinates:
+            self._paint_coordinates(painter, g)
+        self._paint_pieces(painter, g)
+        if self.show_legal_moves and self._promotion is None:
+            self._paint_hints(painter, g)
+        if self._promotion is not None:
+            self._paint_promotion(painter, g)
+        painter.restore()
+        if self._state.badge is not None and self._promotion is None:
+            self._paint_badge(painter, g, *self._state.badge)
+        if self._drag_pos is not None and self._press_square is not None:
+            piece = self._state.pieces[self._press_square]
+            if piece:
+                size = g.square * 1.08
+                pixmap = self._renderer.pixmap(piece, size, self.devicePixelRatioF())
+                top_left = self._drag_pos - QPointF(size / 2, size / 2)
+                painter.drawPixmap(
+                    QRectF(top_left.x(), top_left.y(), size, size), pixmap, QRectF(pixmap.rect())
+                )
+        painter.end()
+
+    def _rect(self, g: BoardGeometry, square: int) -> QRectF:
+        return QRectF(*g.square_rect(square))
+
+    def _paint_squares(self, painter: QPainter, g: BoardGeometry) -> None:
+        light = QColor(self._board_theme.light)
+        dark = QColor(self._board_theme.dark)
+        for square in range(64):
+            is_light = ((square & 7) + (square >> 3)) % 2 == 1  # a1 is dark
+            painter.fillRect(self._rect(g, square), light if is_light else dark)
+
+    def _paint_highlights(self, painter: QPainter, g: BoardGeometry) -> None:
+        state = self._state
+        if self.highlight_last_move and state.last_move is not None:
+            for square in state.last_move:
+                painter.fillRect(self._rect(g, square), theme.LAST_MOVE)
+        if self._selected is not None:
+            painter.fillRect(self._rect(g, self._selected), theme.SELECTED)
+        if self._drag_pos is not None:
+            target = g.square_at(self._drag_pos.x(), self._drag_pos.y())
+            if target is not None and target in self._targets(self._press_square):
+                rect = self._rect(g, target)
+                width = max(g.square * 0.06, 2.0)
+                painter.setPen(QPen(theme.HOVER_TARGET, width))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(rect.adjusted(width / 2, width / 2, -width / 2, -width / 2))
+        if self.highlight_check and state.check_square is not None:
+            rect = self._rect(g, state.check_square)
+            gradient = QRadialGradient(rect.center(), g.square * 0.62)
+            glow = QColor(theme.CHECK_GLOW)
+            gradient.setColorAt(0.0, glow)
+            glow.setAlpha(150)
+            gradient.setColorAt(0.45, glow)
+            glow.setAlpha(0)
+            gradient.setColorAt(1.0, glow)
+            painter.fillRect(rect, QBrush(gradient))
+
+    def _paint_coordinates(self, painter: QPainter, g: BoardGeometry) -> None:
+        font = QFont(self.font())
+        font.setPixelSize(max(int(g.square * 0.15), 8))
+        font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(font)
+        pad = g.square * 0.06
+        for i in range(8):
+            # Files along the bottom row (bottom-right corner), ranks in the left column (top-left).
+            bottom = cell_to_square(i, 7, self._flipped)
+            left = cell_to_square(0, i, self._flipped)
+            for square, text, align in (
+                (bottom, "abcdefgh"[bottom & 7], Qt.AlignmentFlag.AlignRight),
+                (left, str((left >> 3) + 1), Qt.AlignmentFlag.AlignLeft),
+            ):
+                is_light = ((square & 7) + (square >> 3)) % 2 == 1
+                color = self._board_theme.light_text if is_light else self._board_theme.dark_text
+                painter.setPen(QColor(color))
+                rect = self._rect(g, square).adjusted(pad, pad * 0.6, -pad, -pad * 0.6)
+                vertical = (
+                    Qt.AlignmentFlag.AlignBottom
+                    if align == Qt.AlignmentFlag.AlignRight
+                    else Qt.AlignmentFlag.AlignTop
+                )
+                painter.drawText(rect, int(align | vertical), text)
+
+    def _paint_pieces(self, painter: QPainter, g: BoardGeometry) -> None:
+        ratio = self.devicePixelRatioF()
+        hidden = self._press_square if self._drag_pos is not None else None
+        promoting_from = self._promotion[0] if self._promotion is not None else None
+        for square, piece in enumerate(self._state.pieces):
+            if not piece or square in (hidden, promoting_from):
+                continue
+            rect = self._rect(g, square)
+            pixmap = self._renderer.pixmap(piece, g.square, ratio)
+            painter.drawPixmap(rect, pixmap, QRectF(pixmap.rect()))
+
+    def _paint_hints(self, painter: QPainter, g: BoardGeometry) -> None:
+        origin = self._press_square if self._drag_pos is not None else self._selected
+        painter.setPen(Qt.PenStyle.NoPen)
+        for square in self._targets(origin):
+            rect = self._rect(g, square)
+            centre = rect.center()
+            if self._state.pieces[square]:
+                ring = g.square * 0.085
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(theme.LEGAL_DOT, ring))
+                radius = g.square / 2 - ring / 2 - g.square * 0.02
+                painter.drawEllipse(centre, radius, radius)
+                painter.setPen(Qt.PenStyle.NoPen)
+            else:
+                painter.setBrush(theme.LEGAL_DOT)
+                radius = g.square * 0.16
+                painter.drawEllipse(centre, radius, radius)
+
+    def _paint_promotion(self, painter: QPainter, g: BoardGeometry) -> None:
+        assert self._promotion is not None
+        from_sq, to_sq = self._promotion
+        painter.fillRect(QRectF(g.x, g.y, g.size, g.size), QColor(0, 0, 0, 120))
+        colour_bit = self._state.pieces[from_sq] & 8
+        ratio = self.devicePixelRatioF()
+        for (col, row), letter in zip(
+            promotion_cells(to_sq, self._flipped), PROMOTION_CHOICES, strict=True
+        ):
+            rect = QRectF(g.x + col * g.square, g.y + row * g.square, g.square, g.square)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme.COLORS.panel_alt))
+            painter.drawRect(rect)
+            painter.setBrush(QColor(245, 244, 240))
+            inset = g.square * 0.07
+            painter.drawEllipse(rect.adjusted(inset, inset, -inset, -inset))
+            piece = _PROMOTION_TYPES[letter] | colour_bit
+            pixmap = self._renderer.pixmap(piece, g.square * 0.86, ratio)
+            margin = g.square * 0.07
+            painter.drawPixmap(
+                rect.adjusted(margin, margin, -margin, -margin), pixmap, QRectF(pixmap.rect())
+            )
+
+    def _paint_badge(self, painter: QPainter, g: BoardGeometry, square: int, key: str) -> None:
+        """Small move-quality badge on the top-right corner of ``square``."""
+        symbol = QUALITY_SYMBOLS.get(key)
+        colour = theme.QUALITY_COLORS.get(key)
+        if symbol is None or colour is None:
+            return
+        x, y, w, _ = g.square_rect(square)
+        radius = max(g.square * 0.19, 8.0)
+        # Overhang the square's top-right corner, but stay inside the widget (edge files/ranks).
+        cx = min(x + w - radius * 0.55, self.width() - radius - 1.5)
+        cy = max(y + radius * 0.55, radius + 1.5)
+        centre = QPointF(cx, cy)
+        painter.setPen(QPen(QColor(255, 255, 255, 220), max(radius * 0.12, 1.0)))
+        painter.setBrush(QColor(colour))
+        painter.drawEllipse(centre, radius, radius)
+        font = QFont(self.font())
+        font.setPixelSize(max(int(radius * 1.05), 7))
+        font.setWeight(QFont.Weight.Bold)
+        painter.setFont(font)
+        painter.setPen(QColor("#ffffff"))
+        box = QRectF(centre.x() - radius, centre.y() - radius, radius * 2, radius * 2)
+        painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter), symbol)

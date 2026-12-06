@@ -46,7 +46,8 @@ anything changes.
 | `controller` | GUI | `GameController`: turn logic, engine requests, stale-result checks, analysis queue | [planned] |
 | `runner` | worker | `SearchRunner`: one daemon thread executing engine jobs by priority | [planned] |
 | `settings` | GUI | `AppSettings` dataclass, validation, `QSettings` persistence | [planned] |
-| `widgets/board` | GUI | painting, coordinate mapping, drag/click input, promotion chooser | [planned] |
+| `geometry` | — | Qt-free square ↔ cell ↔ pixel mapping for both orientations | [done] |
+| `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser | [done] |
 | `widgets/eval_bar`, `move_list`, panels | GUI | read-only views of controller state | [planned] |
 | `dialogs/` | GUI | new game, settings, game over | [planned] |
 

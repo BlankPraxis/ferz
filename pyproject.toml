@@ -95,6 +95,7 @@ ignore = [
 # Qt is optional: these modules import PySide6 (and modules that need it) only when the GUI starts.
 "src/ferz/cli.py" = ["PLC0415"]
 "src/ferz/gui/app.py" = ["PLC0415"]
+"src/ferz/gui/**" = ["N802"]  # Qt virtual methods (paintEvent, sizeHint, ...) are camelCase
 
 [tool.mypy]
 python_version = "3.12"

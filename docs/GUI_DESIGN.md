@@ -146,3 +146,55 @@ All colours are defined in `src/ferz/gui/theme.py`:
   - **Slate**.
 - **Overlays:** move-quality colours and square highlights are translucent, so they work on
   every board theme.
+
+## Board (`src/ferz/gui/widgets/board.py`)
+
+The board is one custom-painted `QWidget`. It is not built from 64 child widgets.
+
+- **Geometry:** the board is the largest square with whole-pixel squares that fits the widget,
+  and it is centred. Corners are rounded (6 px). All coordinate maths lives in the Qt-free
+  `ferz.gui.geometry`, which `tests/unit/test_gui_geometry.py` tests.
+- **Squares:** a1 is a dark square. With White at the bottom, a8 is at the top-left; flipping
+  puts h1 at the top-left.
+- **Coordinates:** drawn inside the edge squares. File letters sit at the bottom-right of the
+  bottom row and rank numbers at the top-left of the left column. Each label uses the
+  opposite square colour.
+- **Overlays, in paint order:**
+  - last move: a yellow tint on both squares;
+  - selected piece: a stronger yellow tint;
+  - drop target while dragging: a white outline;
+  - check: a red radial glow behind the king;
+  - pieces;
+  - legal-move hints: a dot on empty squares and a ring around capturable pieces;
+  - promotion chooser: the board is dimmed, and four round buttons run from the promotion
+    square towards the centre, in the order Q, N, R, B;
+  - move-quality badge: a coloured circle with the symbol, overhanging the top-right corner
+    of the destination square and clamped inside the widget.
+- **Pieces:**
+  - original SVGs (D16), rendered once per pixel size and device-pixel ratio and then cached
+    as pixmaps;
+  - the cache is bounded and cleared when it grows past 96 entries, which happens while
+    resizing;
+  - pixmaps are rendered at device resolution, so they stay sharp under Windows display
+    scaling.
+
+### Interaction
+
+- **Click to move:**
+  - click a piece that has legal moves, then click a highlighted destination;
+  - clicking another friendly piece moves the selection to it;
+  - clicking any other square, clicking the selected piece again, a right-click or Esc
+    clears the selection.
+- **Drag and drop:**
+  - press a piece and move it past the platform drag distance;
+  - the piece follows the pointer at 108 % size, and its origin square is drawn empty;
+  - dropping on a legal destination makes the move;
+  - dropping back on the origin keeps the piece selected;
+  - dropping anywhere else, including outside the board, returns the piece.
+- **Promotion:** the move is not sent until a piece is chosen in the chooser. Esc, or a click
+  outside the chooser, cancels it.
+- **Cursors:** an open hand over movable pieces, a closed hand while dragging, and a
+  pointing hand over legal destinations.
+- **Legality:** the widget can only send moves from `BoardState.legal_moves`, which come from
+  `Position.legal_moves()`. When the game shows a different position, the board drops any
+  selection, drag or chooser in progress.
