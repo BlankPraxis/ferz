@@ -90,7 +90,7 @@ ignore = [
 python_version = "3.12"
 strict = true
 warn_unreachable = true
-files = ["src/ferz", "tests"]
+files = ["src/ferz", "tests", "benchmarks"]
 
 [[tool.mypy.overrides]]
 module = ["chess", "chess.*"]
