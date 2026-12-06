@@ -202,3 +202,42 @@ appears only on multi-core machines. Pinned to one core it vanished. Two fixes w
   the game is a draw. This approximates FIDE 6.9, which requires checking that no series of
   legal moves can mate. Positions where mate is possible only through cooperation (for
   example K+N against K+R) are scored as a win.
+
+## D20. Move-quality analysis: root depth D vs child depth D − 1, verified ties, fresh state
+- **Method:** root search to depth *D*, child search of the played move to *D − 1*, both in
+  the mover's perspective (`ferz/analysis.py`; ALGORITHMS.md). No MultiPV or `searchmoves`
+  is needed, so the search was not changed.
+- **Alternatives considered:**
+  - Searching every legal move's child to *D − 1* gives like-for-like numbers but costs
+    one search per legal move (30+ per ply), far too slow at 6–14 k nodes/s.
+  - Adding `searchmoves`/MultiPV to the searcher would be a larger change to hot code for
+    a GUI feature.
+- **Verified ties:** a played move that looks at least as good as the engine's is re-checked
+  by searching the engine's move with the same child search. Only then is it Best. This
+  avoids treating a negative loss as proof of a better move, and costs one extra search in
+  about 9 % of moves at depth 6 (BENCHMARKS §9).
+- **Clamp at ±1000 cp** before subtracting, so decided positions do not produce blunders
+  from evaluation noise.
+- **Fresh engine state per move:** the analysis engine is reset (transposition table,
+  history) before each move. The same move in the same game always gets the same rating,
+  whatever was analysed before. This costs about 35 % more time per move.
+
+## D21. Analysis scheduling: one job at a time on the shared runner, requeued when preempted
+- Analysis jobs use the existing runner thread at ANALYSIS priority (D17). There is no second
+  thread or process; two CPU-bound Python searches would only share the GIL.
+- **Queue:**
+  - At most one analysis job is on the runner at a time.
+  - The rest wait in a FIFO queue (max 256) in `AnalysisScheduler`.
+  - A gameplay search is therefore never queued behind a batch of analyses.
+- **Preemption:**
+  - A gameplay submission stops the running analysis (median 2.4 ms).
+  - The interrupted request returns to the front of the queue.
+  - Reply times with analysis on and off are within noise (BENCHMARKS §9).
+- **Stale results:**
+  - A request holds its game id and the `MoveRecord` object.
+  - Results are applied only if `session.owns(record)` still holds, checked before starting
+    and before applying.
+  - Undo and new game also stop the running job.
+  - Results apply to the specific move, never by ply number.
+- **Budget reuse:** the opponent's search result is reused as the root search only for the
+  identical budget (fixed depth equal to the analysis depth, completed).

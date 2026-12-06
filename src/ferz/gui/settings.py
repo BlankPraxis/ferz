@@ -70,6 +70,28 @@ class EngineSettings:
         return self
 
 
+ANALYSIS_DEPTH_MIN: Final = 2
+ANALYSIS_DEPTH_MAX: Final = 12
+ANALYSIS_HASH_MB: Final = 16
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisSettings:
+    """Move-quality analysis (separate from the opponent's search budget).
+
+    The default depth 6 costs about 0.4 s per move on the development machine (measured in
+    docs/BENCHMARKS.md) and matches the Standard preset, whose results are then reused.
+    """
+
+    enabled: bool = True
+    depth: int = 6
+    both_sides: bool = True  # False: only the human's moves
+
+    def __post_init__(self) -> None:
+        if not ANALYSIS_DEPTH_MIN <= self.depth <= ANALYSIS_DEPTH_MAX:
+            raise ValueError(f"analysis depth must be {ANALYSIS_DEPTH_MIN}..{ANALYSIS_DEPTH_MAX}")
+
+
 @dataclass(frozen=True, slots=True)
 class GameSetup:
     """What the New Game dialog produces. ``human_color`` None means a random colour."""

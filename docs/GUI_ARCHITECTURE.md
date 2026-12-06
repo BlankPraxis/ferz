@@ -50,7 +50,8 @@ anything changes.
 | `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser | [done] |
 | `widgets/move_list` | GUI | SAN table (model + delegate), quality badge slots, click to review | [done] |
 | `widgets/icons` | GUI | navigation icons painted at runtime (no font glyphs) | [done] |
-| `widgets/eval_bar`, review panel | GUI | read-only views of controller state | [planned] |
+| `widgets/eval_bar`, `widgets/review_panel` | GUI | evaluation bar (animated), review of the displayed move | [done] |
+| `analysis_scheduler`, `analysis_view` | GUI / — | analysis queue on the runner; Qt-free texts and bar mapping | [done] |
 | `widgets/board_area`, `player_panel` | GUI | board column layout, player strips | [done] |
 | `dialogs/` | GUI | new game and game over [done]; settings [planned] |
 
@@ -123,14 +124,36 @@ maintenance (`new_game`, `set_hash_size`, move overhead) runs as `GAMEPLAY` jobs
 before the next search. Tests replace the engine with a scripted stand-in to force late
 results; disabling the job-id check makes 15 of the 21 controller tests fail.
 
-## Analysis scheduling [planned]
+## Move analysis and evaluation [done]
 
-- A bounded queue of plies to review.
-- Gameplay jobs have priority. A gameplay request stops a running analysis job, and that
-  ply goes back to the front of the queue.
-- Analysis runs while the human is thinking.
-- Each result carries `(game_id, ply, move)` and is ignored if that record no longer exists
-  (undo or restart).
+- **Analysis** (`ferz/analysis.py`, no Qt): `analyse_move(engine, position, move, depth)`
+  returns a `MoveAnalysis` (classification, mover-relative `Score`s, CPL, depth, reason,
+  confidence). Method and thresholds are in ALGORITHMS.md; rationale in D20.
+- **Scheduling** (`gui/analysis_scheduler.py`, D21):
+  - `AnalysisScheduler` holds a bounded FIFO and keeps one job at a time on the runner at
+    ANALYSIS priority, with its own `Engine` (16 MB).
+  - A preempted job is requeued at the front.
+  - The `valid` predicate from the controller (`game_id` and `session.owns(record)`) is
+    checked before a job starts and before its result is published.
+  - `prune()` (after undo) and `clear()` (new game, analysis off) stop a stale running job.
+- **Move states:** `MoveRecord.analysis_state` is None (never requested), PENDING,
+  ANALYZING, COMPLETE, UNAVAILABLE (failed or dropped) or CANCELLED (analysis switched
+  off).
+- **Order:** a human move first starts the engine's search, then queues its own analysis,
+  so the analysis waits behind the gameplay job.
+- **Evaluations:**
+  - `session.evaluations[ply]` holds White-relative `PositionEval(score, depth)`.
+  - Sources are gameplay results, analysis roots (position before the move) and analysis
+    children (position after it).
+  - The deepest evaluation is kept, and undo truncates the table.
+  - `controller.displayed_evaluation()` returns the `EvalView` for the *displayed* ply: the
+    result, a stored evaluation, the running search (live ply only), or pending /
+    unavailable.
+- **Views:**
+  - The move list cells, board badge, review panel and evaluation bar read `MoveRecord`s and
+    `EvalView` on `changed`.
+  - Texts and the bar mapping are Qt-free (`gui/analysis_view.py`), so they are unit-tested
+    without Qt.
 
 ## Settings persistence [planned]
 

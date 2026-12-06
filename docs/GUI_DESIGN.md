@@ -227,6 +227,8 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
     Quit (Ctrl+Q);
   - View: Flip board (F), Start position (Home), Previous move (←), Next move (→),
     Current position (End);
+  - Analysis: Rate moves automatically, Rate both sides, Rate all unrated moves, Re-rate the
+    shown move (Ctrl+R);
   - Help: Keyboard shortcuts (F1), About.
 - **Confirmations:** abandoning an unfinished game (New game, Rematch) and resigning both ask
   first.
@@ -239,3 +241,33 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
     which uses the current Settings;
   - start position: standard, or FEN with live validation. "Start game" is disabled while
     the FEN is invalid.
+
+## Analysis display (Phase 13)
+
+- **Move list:** each rated move has a round badge at the right of its cell, with the
+  classification symbol in white on the classification colour (★ Best, ✓ Excellent, ✓ Good
+  in a muted green, ?! Inaccuracy, ? Mistake, ?? Blunder). A move waiting for analysis shows a
+  faint ring. The tooltip gives the classification, reason, played and best move with
+  evaluations (White's view), loss and depth.
+- **Board:** the badge of the *displayed* move overhangs its destination square (one badge
+  at most; none at the start position).
+- **Review panel** (below the navigation buttons):
+  - badge, move ("3. Bc4"), classification word in its colour, and the evaluation of the
+    displayed position ("Eval -2.81 · depth 6");
+  - the reason ("316 centipawns worse than the best move");
+  - Played / Best / Loss / Depth rows (Best and Loss only when the move was not the
+    engine's);
+  - "Low confidence…" when the searches disagreed.
+- **Evaluation bar** (26 px, left of the board, the board's height):
+  - White's share is on White's side of the board (bottom, or top when flipped), with a thin
+    accent midline;
+  - the magnitude is printed at the end of the side that is better (the sign is implied by
+    the position, the full signed value is in the review panel and tooltip; ten pawns or more
+    use one decimal);
+  - transitions are animated over 280 ms;
+  - an unknown evaluation dims the bar and shows "…" or "-".
+
+Screenshots taken on WSLg during development confirmed:
+- ratings, badges, panel and bar agree for live and reviewed positions;
+- the bar is correct with the board flipped.
+

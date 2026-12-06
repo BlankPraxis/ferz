@@ -130,6 +130,7 @@ QLabel#error {{ color: {c.danger}; }}
 QPushButton#nav {{ padding: 7px 0; font-size: 13pt; }}
 QPushButton#icon {{ padding: 5px 8px; border-radius: 6px; }}
 
+QFrame#review {{ background: {c.panel_alt}; border-radius: 8px; }}
 QTableView {{
     background: {c.panel}; border: none; gridline-color: transparent;
     selection-background-color: transparent; outline: 0;

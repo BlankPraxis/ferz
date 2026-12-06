@@ -170,3 +170,36 @@ This run was on the slow end of this machine's range (compare 10–14 k NPS in �
 Depth 5 averaged 0.14 s and depth 7 0.80 s (max 2.22 s). Complex middlegames take longer
 than these benchmark positions. This run was faster than the §4 timings: the machine was
 less loaded.
+
+## 9. Move-quality analysis cost (`benchmark_analysis.py`, `benchmark_gui_analysis.py`)
+
+**Cost per analysed move** (`benchmark_analysis.py 4 5 6 7`, pinned with `taskset -c 3`):
+three deterministic depth-3 self-play games (90 moves), each move analysed as the GUI does it
+(one engine, reset before every move). Revision 710e506-dirty.
+
+| Analysis depth | Mean | Median | Max | Moves needing the re-check search |
+|---:|---:|---:|---:|---:|
+| 4 | 0.08 s | 0.07 s | 0.21 s | 2 |
+| 5 | 0.16 s | 0.14 s | 0.38 s | 4 |
+| 6 | 0.41 s | 0.37 s | 1.29 s | 8 |
+| 7 | 0.96 s | 0.83 s | 3.56 s | 11 |
+
+Keeping the transposition table between moves was about 35 % faster (depth 6: mean 0.30 s,
+max 0.96 s) but made ratings depend on analysis order, so each move is analysed from a clean
+state (D20). The default analysis depth is 6.
+
+**Interference with gameplay** (`benchmark_gui_analysis.py 5`, offscreen, pinned):
+
+- **Preemption latency:** an analysis search is running and a gameplay job is submitted.
+  The gameplay job starts after a median of 2.4 ms (max 5.3 ms, 20 samples).
+- **Engine reply time:** ten human moves against the engine at depth 5, with 0.3 s
+  "thinking" between moves so that analysis is running when the human moves.
+
+| Run | Analysis | Mean reply | Max reply |
+|---|---|---:|---:|
+| 1 | off | 0.16 s | 0.35 s |
+| 2 | on | 0.17 s | 0.36 s |
+| 3 | off | 0.15 s | 0.35 s |
+| 4 | on | 0.16 s | 0.34 s |
+
+The difference (about 0.01 s) is within run-to-run noise.

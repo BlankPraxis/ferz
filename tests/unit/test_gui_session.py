@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from ferz import BLACK, WHITE, IllegalMoveError, Position
+from ferz.analysis import Score
 from ferz.gui.session import EndReason, GameSession
 
 
@@ -155,3 +156,30 @@ def test_fifty_move_claim_and_seventy_five_move_rule() -> None:
     automatic.play("a2a3")
     assert automatic.result is not None
     assert automatic.result.reason is EndReason.SEVENTYFIVE_MOVES
+
+
+def test_owns_detects_taken_back_and_replaced_moves() -> None:
+    session = GameSession()
+    first = session.play("e2e4")
+    reply = session.play("e7e5")
+    assert session.owns(first) and session.owns(reply)
+    session.undo(1)
+    assert session.owns(first) and not session.owns(reply)
+    replacement = session.play("e7e5")  # same move, new record: old results must not apply
+    assert session.owns(replacement) and not session.owns(reply)
+    other = GameSession()
+    assert not other.owns(first)
+
+
+def test_evaluations_keep_the_deepest_and_are_truncated_by_undo() -> None:
+    session = GameSession()
+    session.play("e2e4")
+    session.play("e7e5")
+    assert session.record_evaluation(1, Score(30), 4)
+    assert not session.record_evaluation(1, Score(90), 3)  # shallower: ignored
+    assert session.record_evaluation(1, Score(25), 6)
+    assert session.evaluations[1].score == Score(25)
+    assert session.record_evaluation(2, Score(0, 3), 5)
+    assert not session.record_evaluation(3, Score(0), 9)  # no such position yet
+    session.undo(1)
+    assert 2 not in session.evaluations and session.evaluations[1].depth == 6

@@ -104,11 +104,53 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
   it also found the column headers 6 px left of the moves (fixed).
 - SAN itself was done in Phase 11 (differential tests against python-chess).
 
+### Phase 13 (analysis): done (2026-12-06)
+- `ferz/analysis.py` (no Qt):
+  - `Score` with mate-aware ordering and perspective conversions;
+  - `Thresholds` (centralised, validated);
+  - `classify` (CPL and mate rules);
+  - `analyse_move`: root at D, child at D-1, verified ties, low-confidence flag.
+  - 45 unit tests:
+    - all CPL boundaries and mate rules;
+    - mates found, missed and allowed, for White and Black;
+    - colour symmetry on mirrored positions for every legal move;
+    - stop handling.
+- Scheduling:
+  - `AnalysisScheduler` keeps one job at a time on the runner and requeues preempted jobs.
+  - Stale results are dropped by record identity.
+  - The analysis engine is reset per move for reproducible ratings (D20, D21).
+- Controller:
+  - analysis states and settings (`AnalysisSettings`: on/off, depth 6, both sides);
+  - re-rate, rate all, reuse of compatible gameplay searches;
+  - per-ply evaluations and `displayed_evaluation()`.
+- UI:
+  - badges in the move list and on the board, tooltips;
+  - review panel and evaluation bar (animated, flipped correctly);
+  - Analysis menu.
+- Tests:
+  - `tests/gui/test_analysis.py` (28), including deterministic stale-result tests with a
+    gated engine and preemption with a blocking engine. Disabling the validity check makes
+    2 of them fail.
+  - `tests/unit/test_gui_analysis_view.py` (12) and session tests.
+  - Full fast suite: 577 passed, 22 skipped (slow). Without PySide6 the Qt-free GUI unit
+    tests still run and the Qt tests are skipped.
+- Measured (BENCHMARKS §9):
+  - depth 6 costs 0.41 s per move on average (max 1.29 s);
+  - preemption takes 2.4 ms (median);
+  - engine reply times with analysis on and off are within noise.
+- Visual check on WSLg as White and as Black, live and reviewing.
+  - The bar's label was too wide for values ≥ 10 pawns and now uses one decimal.
+  - "Rate all unrated moves" did nothing while automatic rating was off; this is fixed and
+    tested.
+- Known limitations: see ALGORITHMS.md "Move-quality analysis". Ratings are estimates from a
+  shallow search.
+
 ### Next
-Phase 13: analysis service (`ferz/analysis.py`, no Qt), classification with centralised
-thresholds, separate analysis engine on the runner at ANALYSIS priority, badges in the list
-(slots exist: `MoveCell.quality`/`pending`) and on the board, evaluation bar, move review
-panel, ALGORITHMS.md section.
+Phase 14: settings dialog (board theme, coordinates, hints, highlights; engine mode/limits,
+hash with warning > 512 MB, overhead, Clear Hash; analysis on/off, depth, both sides; clocks
+with a monotonic clock and timeout), QSettings JSON persistence with a schema version,
+restore defaults, validation. `AnalysisSettings` and `EngineSettings` are already validated
+dataclasses; `controller.apply_analysis_settings` / `apply_engine_settings` apply them.
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

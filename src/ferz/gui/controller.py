@@ -8,6 +8,7 @@ in :meth:`_on_job_finished` (see ``docs/GUI_ARCHITECTURE.md``).
 
 from __future__ import annotations
 
+import logging
 import random
 import threading
 import time
@@ -15,15 +16,35 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, Signal
 
+from ferz.analysis import MoveAnalysis, Score
 from ferz.core.position import IllegalMoveError, Position
+from ferz.gui.analysis_scheduler import AnalysisRequest, AnalysisScheduler
 from ferz.gui.runner import Priority, Report, SearchRunner
-from ferz.gui.session import GameResult, GameSession
-from ferz.gui.settings import EngineSettings, GameSetup
+from ferz.gui.session import AnalysisState, GameResult, GameSession, MoveRecord, PositionEval
+from ferz.gui.settings import AnalysisSettings, EngineSettings, GameSetup, SearchMode
 from ferz.gui.widgets.board import BoardState
 from ferz.search.engine import Engine
 from ferz.search.limits import SearchInfo, SearchLimits, SearchResult
 
 PROGRESS_INTERVAL = 0.1  # seconds between search-progress updates sent to the GUI
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class EvalView:
+    """What the evaluation bar shows for the displayed position.
+
+    ``score`` is White-relative. ``result`` is set instead for a finished position
+    ("1-0", "0-1", "½-½"). Both ``None``: no evaluation (``pending`` tells whether one is
+    being computed).
+    """
+
+    score: Score | None = None
+    depth: int = 0
+    result: str | None = None
+    pending: bool = False
+    live: bool = False  # from the running gameplay search rather than a finished one
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,9 +67,11 @@ class GameController(QObject):
         settings: EngineSettings | None = None,
         runner: SearchRunner | None = None,
         parent: QObject | None = None,
+        analysis: AnalysisSettings | None = None,
     ) -> None:
         super().__init__(parent)
         self.settings = settings or EngineSettings()
+        self.analysis_settings = analysis or AnalysisSettings()
         self.runner = runner or SearchRunner(self)
         # Created here, but used only inside runner jobs (never from the GUI thread; D17).
         self._engine = Engine(
@@ -62,6 +85,11 @@ class GameController(QObject):
         self.runner.finished.connect(self._on_job_finished)
         self.runner.progress.connect(self._on_job_progress)
         self.runner.failed.connect(self._on_job_failed)
+        self.analysis = AnalysisScheduler(self.runner, self._analysis_valid, self)
+        self.analysis.started.connect(self._on_analysis_started)
+        self.analysis.completed.connect(self._on_analysis_completed)
+        self.analysis.failed.connect(self._on_analysis_failed)
+        self.analysis.dropped.connect(self._on_analysis_dropped)
 
     # ------------------------------------------------------------------ queries
 
@@ -93,11 +121,44 @@ class GameController(QObject):
     def board_state(self) -> BoardState:
         ply = self.display_ply
         position = self.session.position_at(ply)
+        badge = None
+        if ply > 0:
+            record = self.session.records[ply - 1]
+            if record.analysis is not None:
+                badge = (record.to_square, record.analysis.classification.value)
         return BoardState.from_position(
             position,
             interactive=self.can_move(),
             last_move=self.session.last_move_squares(ply),
+            badge=badge,
         )
+
+    def displayed_record(self) -> MoveRecord | None:
+        """The move that led to the displayed position (None at the start)."""
+        ply = self.display_ply
+        return self.session.records[ply - 1] if ply > 0 else None
+
+    def displayed_evaluation(self) -> EvalView:
+        """Evaluation of the displayed position, never of another one."""
+        session = self.session
+        ply = self.display_ply
+        position = session.position_at(ply)
+        outcome = position.outcome()
+        if outcome is not None:
+            result = "½-½" if outcome.winner is None else ("1-0" if outcome.winner == 0 else "0-1")
+            return EvalView(result=result)
+        stored: PositionEval | None = session.evaluations.get(ply)
+        if stored is not None:
+            return EvalView(stored.score, stored.depth)
+        info = self.last_info
+        if self._pending is not None and ply == session.ply and info is not None:
+            score = Score(0, info.mate) if info.mate else Score(info.score)
+            return EvalView(score.for_white(self._pending.side), info.depth, live=True)
+        neighbours = [r for r in session.records[max(ply - 1, 0) : ply + 1]]
+        pending = any(
+            r.analysis_state in (AnalysisState.PENDING, AnalysisState.ANALYZING) for r in neighbours
+        ) or (self._pending is not None and ply == session.ply)
+        return EvalView(pending=pending)
 
     # ------------------------------------------------------------------ game lifecycle
 
@@ -106,6 +167,7 @@ class GameController(QObject):
         color = setup.human_color if setup.human_color is not None else random.randrange(2)
         session = GameSession(setup.fen, color)  # validates before anything is cancelled
         self._cancel_search()
+        self.analysis.clear()
         self.session = session
         self._display_ply = None
         self.last_info = None
@@ -124,12 +186,13 @@ class GameController(QObject):
         if not self.can_move():
             return False
         try:
-            self.session.play(uci)
+            record = self.session.play(uci)
         except IllegalMoveError:
             return False
         self._display_ply = None
         self.changed.emit()
-        self._after_change()
+        self._after_change()  # the engine's search goes first; analysis waits behind it
+        self._request_analysis(record)
         return True
 
     def undo(self) -> None:
@@ -139,6 +202,7 @@ class GameController(QObject):
             return
         self._cancel_search()
         self.session.undo(plies)
+        self.analysis.prune()
         self._display_ply = None
         self.changed.emit()
         self._after_change()
@@ -178,8 +242,44 @@ class GameController(QObject):
             self._after_change()
         self.changed.emit()
 
+    def apply_analysis_settings(self, settings: AnalysisSettings) -> None:
+        """Switch analysis on/off or change its budget; queues moves that still need it."""
+        old, self.analysis_settings = self.analysis_settings, settings
+        if not settings.enabled:
+            for request in self.analysis.clear():
+                if self.session.owns(request.record):
+                    request.record.analysis_state = AnalysisState.CANCELLED
+        elif settings.depth != old.depth or not old.enabled or settings.both_sides:
+            # Turned on, or more moves to rate: queue what is missing. A new depth re-rates
+            # everything so that all ratings of a game come from the same budget.
+            self.analyse_all(only_missing=settings.depth == old.depth, manual=False)
+        self.changed.emit()
+
+    def analyse_all(self, only_missing: bool = True, manual: bool = True) -> None:
+        """Queue the moves of the game (only those without a result, by default).
+
+        ``manual`` (the menu action) rates every move even while automatic rating is off or
+        limited to the human's moves.
+        """
+        for record in self.session.records:
+            if only_missing and record.analysis_state in (
+                AnalysisState.COMPLETE,
+                AnalysisState.PENDING,
+                AnalysisState.ANALYZING,
+            ):
+                continue
+            self._request_analysis(record, force=manual)
+        self.changed.emit()
+
+    def reanalyse(self, ply: int) -> None:
+        """Analyse the move at ``ply`` again (with the current analysis budget)."""
+        if 0 < ply <= self.session.ply:
+            self._request_analysis(self.session.records[ply - 1], force=True)
+            self.changed.emit()
+
     def shutdown(self) -> None:
         self._cancel_search()
+        self.analysis.clear()
         self.runner.shutdown()
 
     # ------------------------------------------------------------------ review cursor
@@ -275,17 +375,19 @@ class GameController(QObject):
             self.changed.emit()
             return
         self.last_result = result
+        self._record_search_evaluation(pending.ply, pending.side, result)
         # Draw policy: the engine claims an available fifty-move/threefold draw unless it
         # believes it is better (score from its own point of view > 0).
         if session.can_claim_draw() and result.score <= 0:
             session.claim_draw()
         else:
             try:
-                session.play(result.best_move)
+                record = session.play(result.best_move)
             except IllegalMoveError:
                 self.changed.emit()
                 self.error.emit(f"The engine proposed an illegal move: {result.best_move}")
                 return
+            self._request_analysis(record, root=self._reusable_root(result, stopped))
         self.changed.emit()
         if not session.is_active:
             self._announce_result()
@@ -294,3 +396,72 @@ class GameController(QObject):
         result: GameResult | None = self.session.result
         if result is not None:
             self.game_over.emit(result)
+
+    # ------------------------------------------------------------------ move analysis
+
+    def _analysis_valid(self, request: AnalysisRequest) -> bool:
+        return request.game_id == self.session.game_id and self.session.owns(request.record)
+
+    def _request_analysis(
+        self, record: MoveRecord, root: SearchResult | None = None, force: bool = False
+    ) -> None:
+        settings = self.analysis_settings
+        if not settings.enabled and not force:
+            return
+        if not settings.both_sides and record.color != self.session.human_color and not force:
+            return
+        if not self.session.owns(record):
+            return
+        record.analysis_state = AnalysisState.PENDING
+        position = self.session.position_at(record.ply - 1)
+        self.analysis.enqueue(
+            AnalysisRequest(self.session.game_id, record, position, settings.depth, root)
+        )
+
+    def _reusable_root(self, result: SearchResult, stopped: bool) -> SearchResult | None:
+        """The gameplay search may stand in for the analysis root search only when it used
+        exactly the analysis budget (a completed fixed-depth search of the same depth)."""
+        same_budget = (
+            self.settings.mode is SearchMode.DEPTH
+            and self.settings.depth == self.analysis_settings.depth
+            and result.depth == self.analysis_settings.depth
+        )
+        return result if same_budget and not stopped else None
+
+    def _record_search_evaluation(self, ply: int, side: int, result: SearchResult) -> None:
+        if result.best_move is None or result.depth <= 0:
+            return
+        self.session.record_evaluation(ply, Score.from_result(result).for_white(side), result.depth)
+
+    def _on_analysis_started(self, request: AnalysisRequest) -> None:
+        if self._analysis_valid(request):
+            request.record.analysis_state = AnalysisState.ANALYZING
+            self.changed.emit()
+
+    def _on_analysis_completed(self, request: AnalysisRequest, result: object) -> None:
+        if not self._analysis_valid(request) or not isinstance(result, MoveAnalysis):
+            return
+        record = request.record
+        record.analysis = result
+        record.analysis_state = AnalysisState.COMPLETE
+        session = self.session
+        # The root search evaluated the position before the move; the played-move score (from
+        # the shallower child search, or the root's own line for the engine's choice) the
+        # position after it. The deeper of competing evaluations is kept.
+        session.record_evaluation(record.ply - 1, result.root.for_white(result.mover), result.depth)
+        after = result.played.after_move()
+        if after is not None:
+            session.record_evaluation(
+                record.ply, after.for_white(result.mover ^ 1), result.depth - 1
+            )
+        self.changed.emit()
+
+    def _on_analysis_failed(self, request: AnalysisRequest, message: str) -> None:
+        log.error("move analysis failed: %s", message)
+        if self._analysis_valid(request):
+            request.record.analysis_state = AnalysisState.UNAVAILABLE
+            self.changed.emit()
+
+    def _on_analysis_dropped(self, request: AnalysisRequest) -> None:
+        if self._analysis_valid(request):
+            request.record.analysis_state = AnalysisState.UNAVAILABLE

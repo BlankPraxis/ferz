@@ -13,6 +13,7 @@ import itertools
 from dataclasses import dataclass, field
 from typing import Final
 
+from ferz.analysis import MoveAnalysis, Score
 from ferz.core.constants import WHITE
 from ferz.core.move import move_from, move_to
 from ferz.core.position import IllegalMoveError, Position, Termination
@@ -73,8 +74,25 @@ class MoveRecord:
     san: str
     from_square: int
     to_square: int
-    # Filled asynchronously by the analysis service (Phase 13); ``None`` until requested.
-    analysis: object | None = field(default=None)
+    # Move-quality analysis, filled asynchronously (``analysis_state`` is None if never requested).
+    analysis: MoveAnalysis | None = field(default=None)
+    analysis_state: AnalysisState | None = field(default=None)
+
+
+class AnalysisState(enum.Enum):
+    PENDING = "pending"  # queued
+    ANALYZING = "analyzing"  # running on the engine thread
+    COMPLETE = "complete"
+    UNAVAILABLE = "unavailable"  # failed, or dropped from a full queue
+    CANCELLED = "cancelled"  # analysis was switched off before it ran
+
+
+@dataclass(frozen=True, slots=True)
+class PositionEval:
+    """A search score of the position after some ply, from White's point of view."""
+
+    score: Score
+    depth: int
 
 
 class GameSession:
@@ -87,6 +105,8 @@ class GameSession:
         self.human_color = human_color
         self.position = start
         self.records: list[MoveRecord] = []
+        # Evaluations by ply (0 = initial position), White-relative; the deepest search wins.
+        self.evaluations: dict[int, PositionEval] = {}
         self.result: GameResult | None = None
         self._update_result()
 
@@ -138,6 +158,21 @@ class GameSession:
         record = self.records[ply - 1]
         return record.from_square, record.to_square
 
+    def owns(self, record: MoveRecord) -> bool:
+        """``record`` is still part of this game (not taken back and replaced)."""
+        return 0 < record.ply <= self.ply and self.records[record.ply - 1] is record
+
+    def record_evaluation(self, ply: int, score: Score, depth: int) -> bool:
+        """Store a White-relative evaluation of the position after ``ply`` moves if it comes
+        from at least as deep a search as the current one. Returns whether it was stored."""
+        if not 0 <= ply <= self.ply:
+            return False
+        current = self.evaluations.get(ply)
+        if current is not None and current.depth > depth:
+            return False
+        self.evaluations[ply] = PositionEval(score, depth)
+        return True
+
     def plies_to_undo(self) -> int:
         """How many plies "undo" takes back: back to before the human's last move (0 if none)."""
         for back, record in enumerate(reversed(self.records), start=1):
@@ -173,6 +208,8 @@ class GameSession:
         for _ in range(plies):
             self.position.pop()
             self.records.pop()
+        for ply in [p for p in self.evaluations if p > self.ply]:
+            del self.evaluations[ply]
         self.result = None
         self._update_result()
 

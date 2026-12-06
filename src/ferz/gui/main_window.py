@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
@@ -23,17 +24,20 @@ from ferz.core.constants import BLACK, WHITE
 from ferz.core.fen import FenError
 from ferz.core.position import InvalidPositionError
 from ferz.gui import theme
+from ferz.gui.analysis_view import move_label, move_tooltip, review_text
 from ferz.gui.app import LaunchOptions
 from ferz.gui.controller import GameController
 from ferz.gui.dialogs.game_over_dialog import GameOverChoice, GameOverDialog
 from ferz.gui.dialogs.new_game_dialog import NewGameDialog
-from ferz.gui.session import GameResult, MoveRecord
+from ferz.gui.session import AnalysisState, GameResult, MoveRecord
 from ferz.gui.settings import EngineSettings, GameSetup
 from ferz.gui.widgets.board import BoardWidget
 from ferz.gui.widgets.board_area import BoardArea
+from ferz.gui.widgets.eval_bar import EvalBar
 from ferz.gui.widgets.icons import nav_icon
 from ferz.gui.widgets.move_list import MoveCell, MoveListView
 from ferz.gui.widgets.player_panel import PlayerPanel
+from ferz.gui.widgets.review_panel import ReviewPanel
 
 SIDEBAR_WIDTH = 380
 COLOR_NAMES = {WHITE: "White", BLACK: "Black"}
@@ -80,7 +84,8 @@ class MainWindow(QMainWindow):
         self.bottom_panel = PlayerPanel()
         self.board = BoardWidget()
         self.board.move_requested.connect(self.controller.human_move)
-        self.board_area = BoardArea(self.board, self.top_panel, self.bottom_panel)
+        self.eval_bar = EvalBar()
+        self.board_area = BoardArea(self.board, self.top_panel, self.bottom_panel, self.eval_bar)
         root.addWidget(self.board_area, stretch=1)
 
         self.sidebar = QFrame()
@@ -111,7 +116,7 @@ class MainWindow(QMainWindow):
         self.review_banner.hide()
         side.addWidget(self.review_banner)
 
-        self.history_slot = QVBoxLayout()  # move list, then the move review (Phase 13)
+        self.history_slot = QVBoxLayout()  # move list, navigation, review of the shown move
         self.history_slot.setSpacing(8)
         moves_heading = QLabel("Moves")
         moves_heading.setObjectName("heading")
@@ -139,6 +144,8 @@ class MainWindow(QMainWindow):
             nav.addWidget(button)
             self.nav_buttons[key] = button
         self.history_slot.addLayout(nav)
+        self.review_panel = ReviewPanel()
+        self.history_slot.addWidget(self.review_panel)
         side.addLayout(self.history_slot, stretch=1)
 
         grid = QGridLayout()
@@ -207,6 +214,22 @@ class MainWindow(QMainWindow):
         ):
             self.view_menu.addAction(self._action(text, key, slot))
 
+        analysis = self.menuBar().addMenu("&Analysis")
+        self.analysis_menu = analysis
+        self.analyse_action = self._action("&Rate moves automatically", None, self._toggle_analysis)
+        self.analyse_action.setCheckable(True)
+        self.both_sides_action = self._action("Rate &both sides", None, self._toggle_both_sides)
+        self.both_sides_action.setCheckable(True)
+        self.analyse_all_action = self._action(
+            "Rate &all unrated moves", None, self.controller.analyse_all
+        )
+        self.reanalyse_action = self._action("Re-&rate the shown move", "Ctrl+R", self._reanalyse)
+        for act in (self.analyse_action, self.both_sides_action):
+            analysis.addAction(act)
+        analysis.addSeparator()
+        analysis.addAction(self.analyse_all_action)
+        analysis.addAction(self.reanalyse_action)
+
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction(self._action("&Keyboard shortcuts", "F1", self._show_shortcuts))
         help_menu.addAction(self._action("&About ferz", None, self._show_about))
@@ -256,7 +279,7 @@ class MainWindow(QMainWindow):
         first_side = records[0].color if records else session.side_to_move
         first_number = records[0].move_number if records else session.position.fullmove
         self.move_list.move_model.set_moves(
-            [MoveCell(r.san) for r in records], first_side, first_number
+            [move_cell(r) for r in records], first_side, first_number
         )
         self.move_list.show_ply(c.display_ply, follow=not c.reviewing)
         at_start = c.display_ply == 0
@@ -267,6 +290,16 @@ class MainWindow(QMainWindow):
             ("last", c.reviewing),
         ):
             self.nav_buttons[key].setEnabled(enabled)
+
+        record = c.displayed_record()
+        self.review_panel.set_text(review_text(record) if record is not None else None, "")
+        self._refresh_evaluation()
+        settings = c.analysis_settings
+        self.analyse_action.setChecked(settings.enabled)
+        self.both_sides_action.setChecked(settings.both_sides)
+        self.both_sides_action.setEnabled(settings.enabled)
+        self.analyse_all_action.setEnabled(bool(records))
+        self.reanalyse_action.setEnabled(record is not None)
 
         active = session.is_active
         can_undo = c.can_undo()
@@ -295,8 +328,32 @@ class MainWindow(QMainWindow):
             engine_panel.set_status(None)
             self._thinking_timer.stop()
         human_panel.set_status("Your move" if c.can_move() else None)
+        self._refresh_evaluation()
+
+    def _refresh_evaluation(self) -> None:
+        view = self.controller.displayed_evaluation()
+        self.eval_bar.set_flipped(self.board.flipped)
+        self.eval_bar.set_view(view)
+        if view.result is not None:
+            text = view.result
+        elif view.score is not None:
+            text = f"Eval {view.score.format()} · depth {view.depth}"
+        else:
+            text = "Evaluating…" if view.pending else ""
+        self.review_panel.evaluation.setText(text)
 
     # ------------------------------------------------------------------ actions
+
+    def _toggle_analysis(self, checked: bool) -> None:
+        settings = self.controller.analysis_settings
+        self.controller.apply_analysis_settings(replace(settings, enabled=checked))
+
+    def _toggle_both_sides(self, checked: bool) -> None:
+        settings = self.controller.analysis_settings
+        self.controller.apply_analysis_settings(replace(settings, both_sides=checked))
+
+    def _reanalyse(self) -> None:
+        self.controller.reanalyse(self.controller.display_ply)
 
     def flip_board(self) -> None:
         self.board.set_flipped(not self.board.flipped)
@@ -387,7 +444,11 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
-def move_label(record: MoveRecord) -> str:
-    """``"12. Nf3"`` for White's move, ``"12… Nc6"`` for Black's."""
-    dots = "." if record.color == WHITE else "…"
-    return f"{record.move_number}{dots} {record.san}"
+def move_cell(record: MoveRecord) -> MoveCell:
+    """The move list cell of ``record``: SAN plus its rating (or a pending marker)."""
+    a = record.analysis
+    state = record.analysis_state
+    pending = state in (AnalysisState.PENDING, AnalysisState.ANALYZING)
+    quality = a.classification.value if a is not None and state is AnalysisState.COMPLETE else None
+    tooltip = move_tooltip(record) if state is not None else ""
+    return MoveCell(record.san, quality, pending, tooltip)
