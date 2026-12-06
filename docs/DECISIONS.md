@@ -165,3 +165,40 @@ as a job on a single worker thread (`ferz.gui.runner`). The GUI thread never cal
   pickled, engine state cannot be shared, and the process start-up cost is high; reconsider
   only if profiling shows the GUI starving); `QThread` subclasses (equivalent, but ties the
   worker to Qt object lifetimes); asyncio (does not move CPU-bound work off the GUI thread).
+
+## D18. GUI painting under the GIL: a cached base layer, not a shorter switch interval
+With a search running on the worker thread, every Qt call from Python painting code gives up
+the GIL and then waits for it again. CPython's switch interval is 5 ms, so a board repaint
+that costs 0.7 ms when idle took 35–40 ms (up to 82 ms) during a search: a convoy effect that
+appears only on multi-core machines. Pinned to one core it vanished. Two fixes were measured
+(`benchmarks/benchmark_gui.py`, `docs/BENCHMARKS.md` §8):
+- **Shorter switch interval** (`sys.setswitchinterval`). 0.5 ms brought a full repaint down
+  to about 7 ms, but a depth-6 search with the GUI repainting continuously took 1.2 s
+  instead of 0.6–0.7 s. Rejected.
+- **Two-layer painting.** The base layer (squares, last move, check, coordinates, pieces) is
+  cached in a pixmap and redrawn only when the shown state changes. Selection, hints, drop
+  target, badge and the dragged piece are drawn per frame with a few calls. During a search,
+  a drag frame takes 0.7 ms median and a select click 0.7 ms. Chosen.
+- Full redraws (a new position shown, resizing) still cost about 40 ms during a search, and
+  the first paint of the whole window about 0.3 s if a search is already running. Both are
+  acceptable for a turn-based game and are documented in BENCHMARKS.
+- A separate engine process would remove the contention entirely. It is not needed at these
+  numbers (see D17 for its costs).
+
+## D19. Draw policy in the GUI
+- **Automatic endings** (always applied): checkmate, stalemate, dead position by material
+  (bare kings, single minor piece, same-coloured bishops), the 75-move rule and fivefold
+  repetition.
+- **Claimable draws:** the fifty-move rule and threefold repetition are claimable, never
+  automatic.
+  - The human claims them with "Claim draw" on their turn, when the current position
+    qualifies.
+  - The engine claims one when its search score for the position (its own point of view) is
+    ≤ 0, and otherwise plays on.
+- **Not implemented:** claims based on the move about to be played (FIDE 9.2.1/9.3.1), draw
+  offers and agreement.
+- **Timeout:** the opponent of the player who ran out of time wins, unless the opponent has
+  insufficient material by ferz's material test (`has_insufficient_material`), in which case
+  the game is a draw. This approximates FIDE 6.9, which requires checking that no series of
+  legal moves can mate. Positions where mate is possible only through cooperation (for
+  example K+N against K+R) are scored as a win.

@@ -104,5 +104,11 @@ warn_unreachable = true
 files = ["src/ferz", "tests", "benchmarks"]
 
 [[tool.mypy.overrides]]
+# Tests assert on properties before and after calls that change them; mypy's narrowing would
+# flag the second assertion as unreachable (a false positive). Source code keeps the check.
+module = ["tests.*"]
+warn_unreachable = false
+
+[[tool.mypy.overrides]]
 module = ["chess", "chess.*"]
 ignore_missing_imports = true

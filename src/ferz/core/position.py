@@ -69,6 +69,7 @@ from ferz.core.movegen import (
     generate_moves,
     square_attacked,
 )
+from ferz.core.san import move_to_san
 from ferz.core.zobrist import CASTLING_KEYS, EP_KEYS, PIECE_KEYS, SIDE_KEY
 from ferz.evaluation.psqt import PHASE, PSQT_EG, PSQT_MG
 
@@ -733,6 +734,13 @@ class Position:
         except IllegalMoveError:
             return False
         return True
+
+    def san(self, move: str | int) -> str:
+        """Standard Algebraic Notation of a legal move given in UCI text or as an encoded int."""
+        encoded = self.parse_uci(move) if isinstance(move, str) else move
+        if isinstance(move, int) and move not in self.gen_legal():
+            raise IllegalMoveError(f"illegal move {move_to_uci(move)!r} in {self.fen()}")
+        return move_to_san(self, encoded)
 
     def push(self, move: int) -> None:
         """Play an encoded move after checking that it is legal."""

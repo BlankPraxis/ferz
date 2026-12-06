@@ -32,7 +32,7 @@ from ferz.core.constants import SQUARE_NAMES
 from ferz.core.position import Position
 from ferz.gui import theme
 from ferz.gui.assets import piece_asset_name, read_asset
-from ferz.gui.geometry import BoardGeometry, cell_to_square, promotion_cells
+from ferz.gui.geometry import BoardGeometry, promotion_cells, square_to_cell
 from ferz.gui.widgets.annotations import QUALITY_SYMBOLS
 
 PROMOTION_CHOICES = "qnrb"  # display order in the chooser
@@ -127,6 +127,8 @@ class BoardWidget(QWidget):
         self.highlight_last_move = True
         self.highlight_check = True
         self._renderer = PieceRenderer()
+        self._base: QPixmap | None = None
+        self._base_key: tuple[object, ...] | None = None
         # Interaction state (all cleared by cancel_interaction).
         self._selected: int | None = None
         self._press_square: int | None = None
@@ -335,24 +337,28 @@ class BoardWidget(QWidget):
     # ------------------------------------------------------------------ painting
 
     def paintEvent(self, event: QPaintEvent) -> None:
+        # Two layers. The base layer (squares, last-move/check highlights, coordinates, pieces,
+        # chooser) depends only on the shown state and is cached in a pixmap. The overlay
+        # (selected or lifted square, move hints, drop target, badge, dragged piece) is drawn
+        # on top every frame with a handful of Qt calls, so selecting and dragging stay fast
+        # while a search thread competes for the GIL (decision D18).
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         g = self.board_geometry()
-        board_rect = QRectF(g.x, g.y, g.size, g.size)
+        painter.drawPixmap(0, 0, self._base_layer(g))
         clip = QPainterPath()
-        clip.addRoundedRect(board_rect, 6, 6)
+        clip.addRoundedRect(QRectF(g.x, g.y, g.size, g.size), 6, 6)
         painter.save()
         painter.setClipPath(clip)
-        self._paint_squares(painter, g)
-        self._paint_highlights(painter, g)
-        if self.show_coordinates:
-            self._paint_coordinates(painter, g)
-        self._paint_pieces(painter, g)
+        origin = self._press_square if self._drag_pos is not None else self._selected
+        if origin is not None and self._promotion is None:
+            self._paint_cell(painter, g, origin, selected=True)
+            if self._drag_pos is None:
+                self._paint_piece(painter, g, origin)
+        self._paint_drop_target(painter, g)
         if self.show_legal_moves and self._promotion is None:
             self._paint_hints(painter, g)
-        if self._promotion is not None:
-            self._paint_promotion(painter, g)
         painter.restore()
         if self._state.badge is not None and self._promotion is None:
             self._paint_badge(painter, g, *self._state.badge)
@@ -367,33 +373,70 @@ class BoardWidget(QWidget):
                 )
         painter.end()
 
+    def _base_layer(self, g: BoardGeometry) -> QPixmap:
+        ratio = self.devicePixelRatioF()
+        key = (
+            self._state.pieces,
+            self._state.last_move,
+            self._state.check_square,
+            self.width(),
+            self.height(),
+            ratio,
+            self._flipped,
+            self._board_theme,
+            self.show_coordinates,
+            self.highlight_last_move,
+            self.highlight_check,
+            self._promotion,
+        )
+        if self._base_key == key and self._base is not None:
+            return self._base
+        pixmap = QPixmap(max(round(self.width() * ratio), 1), max(round(self.height() * ratio), 1))
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(g.x, g.y, g.size, g.size), 6, 6)
+        painter.setClipPath(clip)
+        for square in range(64):
+            self._paint_cell(painter, g, square, selected=False)
+        for square, piece in enumerate(self._state.pieces):
+            if piece and (self._promotion is None or square != self._promotion[0]):
+                self._paint_piece(painter, g, square)
+        if self._promotion is not None:
+            self._paint_promotion(painter, g)
+        painter.end()
+        self._base, self._base_key = pixmap, key
+        return pixmap
+
+    def _paint_drop_target(self, painter: QPainter, g: BoardGeometry) -> None:
+        if self._drag_pos is None:
+            return
+        target = g.square_at(self._drag_pos.x(), self._drag_pos.y())
+        if target is not None and target in self._targets(self._press_square):
+            rect = self._rect(g, target)
+            width = max(g.square * 0.06, 2.0)
+            painter.setPen(QPen(theme.HOVER_TARGET, width))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(rect.adjusted(width / 2, width / 2, -width / 2, -width / 2))
+
     def _rect(self, g: BoardGeometry, square: int) -> QRectF:
         return QRectF(*g.square_rect(square))
 
-    def _paint_squares(self, painter: QPainter, g: BoardGeometry) -> None:
-        light = QColor(self._board_theme.light)
-        dark = QColor(self._board_theme.dark)
-        for square in range(64):
-            is_light = ((square & 7) + (square >> 3)) % 2 == 1  # a1 is dark
-            painter.fillRect(self._rect(g, square), light if is_light else dark)
-
-    def _paint_highlights(self, painter: QPainter, g: BoardGeometry) -> None:
+    def _paint_cell(self, painter: QPainter, g: BoardGeometry, square: int, selected: bool) -> None:
+        """Square colour, highlights and coordinate labels of one square (no piece)."""
         state = self._state
-        if self.highlight_last_move and state.last_move is not None:
-            for square in state.last_move:
-                painter.fillRect(self._rect(g, square), theme.LAST_MOVE)
-        if self._selected is not None:
-            painter.fillRect(self._rect(g, self._selected), theme.SELECTED)
-        if self._drag_pos is not None:
-            target = g.square_at(self._drag_pos.x(), self._drag_pos.y())
-            if target is not None and target in self._targets(self._press_square):
-                rect = self._rect(g, target)
-                width = max(g.square * 0.06, 2.0)
-                painter.setPen(QPen(theme.HOVER_TARGET, width))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRect(rect.adjusted(width / 2, width / 2, -width / 2, -width / 2))
-        if self.highlight_check and state.check_square is not None:
-            rect = self._rect(g, state.check_square)
+        rect = self._rect(g, square)
+        is_light = ((square & 7) + (square >> 3)) % 2 == 1  # a1 is dark
+        board_theme = self._board_theme
+        painter.fillRect(rect, QColor(board_theme.light if is_light else board_theme.dark))
+        if self.highlight_last_move and state.last_move is not None and square in state.last_move:
+            painter.fillRect(rect, theme.LAST_MOVE)
+        if selected:
+            painter.fillRect(rect, theme.SELECTED)
+        if self.highlight_check and square == state.check_square:
             gradient = QRadialGradient(rect.center(), g.square * 0.62)
             glow = QColor(theme.CHECK_GLOW)
             gradient.setColorAt(0.0, glow)
@@ -402,42 +445,41 @@ class BoardWidget(QWidget):
             glow.setAlpha(0)
             gradient.setColorAt(1.0, glow)
             painter.fillRect(rect, QBrush(gradient))
+        if self.show_coordinates:
+            self._paint_coordinates(painter, g, square, is_light)
 
-    def _paint_coordinates(self, painter: QPainter, g: BoardGeometry) -> None:
+    def _paint_coordinates(
+        self, painter: QPainter, g: BoardGeometry, square: int, is_light: bool
+    ) -> None:
+        """File letter on the bottom row (bottom-right), rank number in the left column."""
+        col, row = square_to_cell(square, self._flipped)
+        labels = []
+        if row == 7:
+            labels.append(
+                ("abcdefgh"[square & 7], Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom)
+            )
+        if col == 0:
+            labels.append(
+                (str((square >> 3) + 1), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            )
+        if not labels:
+            return
         font = QFont(self.font())
         font.setPixelSize(max(int(g.square * 0.15), 8))
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
+        board_theme = self._board_theme
+        painter.setPen(QColor(board_theme.light_text if is_light else board_theme.dark_text))
         pad = g.square * 0.06
-        for i in range(8):
-            # Files along the bottom row (bottom-right corner), ranks in the left column (top-left).
-            bottom = cell_to_square(i, 7, self._flipped)
-            left = cell_to_square(0, i, self._flipped)
-            for square, text, align in (
-                (bottom, "abcdefgh"[bottom & 7], Qt.AlignmentFlag.AlignRight),
-                (left, str((left >> 3) + 1), Qt.AlignmentFlag.AlignLeft),
-            ):
-                is_light = ((square & 7) + (square >> 3)) % 2 == 1
-                color = self._board_theme.light_text if is_light else self._board_theme.dark_text
-                painter.setPen(QColor(color))
-                rect = self._rect(g, square).adjusted(pad, pad * 0.6, -pad, -pad * 0.6)
-                vertical = (
-                    Qt.AlignmentFlag.AlignBottom
-                    if align == Qt.AlignmentFlag.AlignRight
-                    else Qt.AlignmentFlag.AlignTop
-                )
-                painter.drawText(rect, int(align | vertical), text)
+        rect = self._rect(g, square).adjusted(pad, pad * 0.6, -pad, -pad * 0.6)
+        for text, align in labels:
+            painter.drawText(rect, int(align), text)
 
-    def _paint_pieces(self, painter: QPainter, g: BoardGeometry) -> None:
-        ratio = self.devicePixelRatioF()
-        hidden = self._press_square if self._drag_pos is not None else None
-        promoting_from = self._promotion[0] if self._promotion is not None else None
-        for square, piece in enumerate(self._state.pieces):
-            if not piece or square in (hidden, promoting_from):
-                continue
-            rect = self._rect(g, square)
-            pixmap = self._renderer.pixmap(piece, g.square, ratio)
-            painter.drawPixmap(rect, pixmap, QRectF(pixmap.rect()))
+    def _paint_piece(self, painter: QPainter, g: BoardGeometry, square: int) -> None:
+        piece = self._state.pieces[square]
+        if piece:
+            pixmap = self._renderer.pixmap(piece, g.square, self.devicePixelRatioF())
+            painter.drawPixmap(self._rect(g, square), pixmap, QRectF(pixmap.rect()))
 
     def _paint_hints(self, painter: QPainter, g: BoardGeometry) -> None:
         origin = self._press_square if self._drag_pos is not None else self._selected

@@ -94,6 +94,10 @@ QFrame#card {{ background: {c.panel}; border-radius: 10px; }}
 QLabel#muted {{ color: {c.text_muted}; }}
 QLabel#faint {{ color: {c.text_faint}; }}
 QLabel#heading {{ font-weight: 600; }}
+QLabel#pill {{
+    background: {c.panel_alt}; color: {c.text_muted}; border-radius: 14px; padding: 6px 14px;
+}}
+QLabel#pill[active="true"] {{ background: {c.accent}; color: {c.accent_text}; font-weight: 600; }}
 QLabel#banner {{
     background: {c.panel_alt}; color: {c.text}; border-radius: 6px; padding: 6px 10px;
 }}
@@ -112,6 +116,17 @@ QPushButton#primary {{
 }}
 QPushButton#primary:hover {{ background: {c.accent_hover}; }}
 QPushButton#primary:disabled {{ background: {c.panel_alt}; color: {c.text_faint}; }}
+QPushButton#segment {{ padding: 8px 10px; }}
+QPushButton#segment:checked {{
+    background: {c.accent}; color: {c.accent_text}; border: 1px solid {c.accent}; font-weight: 600;
+}}
+QPushButton#banner {{
+    background: {c.panel_alt}; color: {c.text}; border: 1px solid {c.accent}; text-align: left;
+    padding: 8px 12px;
+}}
+QLabel#title {{ font-size: 15pt; font-weight: 700; }}
+QLabel#status {{ font-size: 11pt; color: {c.text}; }}
+QLabel#error {{ color: {c.danger}; }}
 QPushButton#nav {{ padding: 7px 0; font-size: 13pt; }}
 QPushButton#icon {{ padding: 5px 8px; border-radius: 6px; }}
 

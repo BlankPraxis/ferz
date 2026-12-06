@@ -1,75 +1,332 @@
-"""Top-level application window."""
+"""Top-level application window: board column on the left, game sidebar on the right."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+import time
+
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from ferz import Position, __version__
-from ferz.core.move import move_from, move_to
+from ferz import __version__
+from ferz.core.constants import BLACK, WHITE
+from ferz.core.fen import FenError
+from ferz.core.position import InvalidPositionError
 from ferz.gui.app import LaunchOptions
-from ferz.gui.widgets.board import BoardState, BoardWidget
+from ferz.gui.controller import GameController
+from ferz.gui.dialogs.game_over_dialog import GameOverChoice, GameOverDialog
+from ferz.gui.dialogs.new_game_dialog import NewGameDialog
+from ferz.gui.session import GameResult
+from ferz.gui.settings import EngineSettings, GameSetup
+from ferz.gui.widgets.board import BoardWidget
+from ferz.gui.widgets.board_area import BoardArea
+from ferz.gui.widgets.player_panel import PlayerPanel
+
+SIDEBAR_WIDTH = 380
+COLOR_NAMES = {WHITE: "White", BLACK: "Black"}
 
 
 class MainWindow(QMainWindow):
-    """Board column on the left, analysis sidebar on the right."""
-
-    def __init__(self, options: LaunchOptions) -> None:
+    def __init__(self, options: LaunchOptions, controller: GameController | None = None) -> None:
         super().__init__()
-        self.options = options
         self.setWindowTitle("ferz — Chess")
-        self.setMinimumSize(QSize(860, 600))
-        self.resize(1280, 860)
+        self.setMinimumSize(QSize(900, 620))
+        self.resize(1320, 880)
+        settings = EngineSettings()
+        if options.limits is not None:
+            settings = settings.with_limits(options.limits)
+        self.controller = controller or GameController(settings, parent=self)
+        self.confirmations = True  # tests switch modal dialogs off
 
+        self._build_ui()
+        self._build_menus()
+        self.controller.changed.connect(self.refresh)
+        self.controller.search_info.connect(lambda _info: self._refresh_thinking())
+        self.controller.game_over.connect(self._on_game_over)
+        self.controller.error.connect(self._show_error)
+        self._thinking_timer = QTimer(self)
+        self._thinking_timer.setInterval(200)
+        self._thinking_timer.timeout.connect(self._refresh_thinking)
+
+        colour = None if options.random_color else options.player_color
+        if colour is None and not options.random_color:
+            colour = WHITE
+        self.controller.new_game(GameSetup(colour, options.fen))
+        self.board.set_flipped(self.controller.session.human_color == BLACK)
+        self.refresh()
+
+    # ------------------------------------------------------------------ construction
+
+    def _build_ui(self) -> None:
         central = QWidget()
-        layout = QHBoxLayout(central)
-        layout.setContentsMargins(18, 14, 18, 18)
-        layout.setSpacing(18)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(20, 14, 20, 18)
+        root.setSpacing(20)
 
-        # Phase 10: the board plays both sides locally; Phase 11 replaces this with the
-        # game controller (human vs engine).
-        self.position = Position.from_fen(options.fen) if options.fen else Position.starting()
+        self.top_panel = PlayerPanel()
+        self.bottom_panel = PlayerPanel()
         self.board = BoardWidget()
-        self.board.move_requested.connect(self._play)
-        layout.addWidget(self.board, stretch=1)
-        flip = QShortcut(QKeySequence("F"), self)
-        flip.activated.connect(self._flip)
-        self._refresh()
+        self.board.move_requested.connect(self.controller.human_move)
+        self.board_area = BoardArea(self.board, self.top_panel, self.bottom_panel)
+        root.addWidget(self.board_area, stretch=1)
 
-        sidebar = QFrame()
-        sidebar.setObjectName("card")
-        sidebar.setFixedWidth(360)
-        side_layout = QVBoxLayout(sidebar)
-        title = QLabel("Game analysis")
-        title.setObjectName("heading")
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("card")
+        self.sidebar.setFixedWidth(SIDEBAR_WIDTH)
+        side = QVBoxLayout(self.sidebar)
+        side.setContentsMargins(18, 16, 18, 18)
+        side.setSpacing(12)
+        self.sidebar_layout = side
+
+        title_row = QHBoxLayout()
+        title = QLabel("Game")
+        title.setObjectName("title")
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        side.addLayout(title_row)
+        self.title_row = title_row
+
+        self.status = QLabel()
+        self.status.setObjectName("status")
+        self.status.setWordWrap(True)
+        side.addWidget(self.status)
+
+        self.review_banner = QPushButton()
+        self.review_banner.setObjectName("banner")
+        self.review_banner.setToolTip("Return to the current position (End)")
+        self.review_banner.clicked.connect(self.controller.go_live)
+        self.review_banner.hide()
+        side.addWidget(self.review_banner)
+
+        self.history_slot = QVBoxLayout()  # move list and review (Phases 12-13)
+        self.history_slot.addStretch(1)
+        side.addLayout(self.history_slot, stretch=1)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self.flip_button = QPushButton("Flip board")
+        self.flip_button.setToolTip("Flip the board (F)")
+        self.flip_button.clicked.connect(self.flip_board)
+        self.undo_button = QPushButton("Undo")
+        self.undo_button.setToolTip("Take back your last move (Ctrl+Z)")
+        self.undo_button.clicked.connect(self.controller.undo)
+        self.resign_button = QPushButton("Resign")
+        self.resign_button.clicked.connect(self.resign)
+        self.draw_button = QPushButton("Claim draw")
+        self.draw_button.setToolTip("Fifty-move rule or threefold repetition")
+        self.draw_button.clicked.connect(self.controller.claim_draw)
+        grid.addWidget(self.flip_button, 0, 0)
+        grid.addWidget(self.undo_button, 0, 1)
+        grid.addWidget(self.resign_button, 1, 0)
+        grid.addWidget(self.draw_button, 1, 1)
+        side.addLayout(grid)
+        self.new_game_button = QPushButton("New game")
+        self.new_game_button.setObjectName("primary")
+        self.new_game_button.setToolTip("Start a new game (Ctrl+N)")
+        self.new_game_button.clicked.connect(self.new_game)
+        side.addWidget(self.new_game_button)
         version = QLabel(f"ferz {__version__}")
         version.setObjectName("faint")
-        side_layout.addWidget(title)
-        side_layout.addStretch(1)
-        side_layout.addWidget(version, alignment=Qt.AlignmentFlag.AlignRight)
-        layout.addWidget(sidebar)
+        side.addWidget(version, alignment=Qt.AlignmentFlag.AlignRight)
 
+        root.addWidget(self.sidebar)
         self.setCentralWidget(central)
 
-    def _play(self, uci: str) -> None:
-        self.position.push_uci(uci)
-        self._refresh()
+    def _action(self, text: str, shortcut: str | None, slot: object) -> QAction:
+        act = QAction(text, self)
+        if shortcut:
+            act.setShortcut(QKeySequence(shortcut))
+        act.triggered.connect(slot)
+        self.addAction(act)  # shortcuts work even while a menu is closed
+        return act
 
-    def _flip(self) -> None:
-        self.board.set_flipped(not self.board.flipped)
+    def _build_menus(self) -> None:
+        game = self.menuBar().addMenu("&Game")
+        self.new_game_action = self._action("&New game…", "Ctrl+N", self.new_game)
+        self.rematch_action = self._action("&Rematch", "Ctrl+Shift+N", self.rematch)
+        self.undo_action = self._action("&Undo move", "Ctrl+Z", self.controller.undo)
+        self.draw_action = self._action("&Claim draw", None, self.controller.claim_draw)
+        self.resign_action = self._action("Re&sign", None, self.resign)
+        quit_action = self._action("&Quit", "Ctrl+Q", self.close)
+        for act in (self.new_game_action, self.rematch_action):
+            game.addAction(act)
+        game.addSeparator()
+        for act in (self.undo_action, self.draw_action, self.resign_action):
+            game.addAction(act)
+        game.addSeparator()
+        game.addAction(quit_action)
 
-    def _refresh(self) -> None:
-        stack = self.position.move_stack
-        last = (move_from(stack[-1]), move_to(stack[-1])) if stack else None
-        interactive = self.position.outcome() is None
-        self.board.set_state(
-            BoardState.from_position(self.position, interactive=interactive, last_move=last)
+        self.view_menu = self.menuBar().addMenu("&View")
+        self.flip_action = self._action("&Flip board", "F", self.flip_board)
+        self.view_menu.addAction(self.flip_action)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction(self._action("&Keyboard shortcuts", "F1", self._show_shortcuts))
+        help_menu.addAction(self._action("&About ferz", None, self._show_about))
+
+    # ------------------------------------------------------------------ refresh
+
+    def _panels(self) -> tuple[PlayerPanel, PlayerPanel]:
+        """(human panel, engine panel) for the current orientation."""
+        bottom_colour = BLACK if self.board.flipped else WHITE
+        if bottom_colour == self.controller.session.human_color:
+            return self.bottom_panel, self.top_panel
+        return self.top_panel, self.bottom_panel
+
+    def refresh(self) -> None:
+        c = self.controller
+        session = c.session
+        self.board.set_state(c.board_state())
+
+        human_panel, engine_panel = self._panels()
+        human_panel.set_player("You", COLOR_NAMES[session.human_color], engine=False)
+        engine_panel.set_player(
+            "ferz", f"{c.settings.describe()} · {COLOR_NAMES[session.engine_color]}", engine=True
         )
+        self._refresh_thinking()
+
+        result = session.result
+        if result is not None:
+            prefix = "Draw" if result.winner is None else result.headline
+            text = f"{prefix} — {result.reason.value}"
+        elif c.thinking:
+            text = "ferz is thinking…"
+        elif session.is_human_turn:
+            text = "Your move" + (" — you are in check" if session.position.in_check() else "")
+        else:
+            text = "ferz to move"
+        self.status.setText(text)
+
+        if c.reviewing:
+            where = f"after ply {c.display_ply}" if c.display_ply else "at the start"
+            self.review_banner.setText(f"Reviewing the position {where} — back to game")
+            self.review_banner.show()
+        else:
+            self.review_banner.hide()
+
+        active = session.is_active
+        can_undo = c.can_undo()
+        can_claim = session.is_human_turn and session.can_claim_draw()
+        for widget, enabled in (
+            (self.undo_button, can_undo),
+            (self.undo_action, can_undo),
+            (self.resign_button, active),
+            (self.resign_action, active),
+            (self.draw_button, can_claim),
+            (self.draw_action, can_claim),
+        ):
+            widget.setEnabled(enabled)
+
+    def _refresh_thinking(self) -> None:
+        c = self.controller
+        human_panel, engine_panel = self._panels()
+        since = c.thinking_since()
+        if since is not None:
+            elapsed = time.monotonic() - since
+            depth = f" · depth {c.last_info.depth}" if c.last_info is not None else ""
+            engine_panel.set_status(f"Thinking… {elapsed:.1f} s{depth}", active=True)
+            if not self._thinking_timer.isActive():
+                self._thinking_timer.start()
+        else:
+            engine_panel.set_status(None)
+            self._thinking_timer.stop()
+        human_panel.set_status("Your move" if c.can_move() else None)
+
+    # ------------------------------------------------------------------ actions
+
+    def flip_board(self) -> None:
+        self.board.set_flipped(not self.board.flipped)
+        self.refresh()
+
+    def new_game(self) -> None:
+        if not self._confirm_abandon("Start a new game?"):
+            return
+        session = self.controller.session
+        dialog = NewGameDialog(self.controller.settings, session.human_color, None, self)
+        if dialog.exec() != NewGameDialog.DialogCode.Accepted:
+            return
+        self.start_game(dialog.setup(), dialog.engine_settings())
+
+    def start_game(self, setup: GameSetup, engine: EngineSettings | None = None) -> None:
+        if engine is not None and engine != self.controller.settings:
+            self.controller.apply_engine_settings(engine)
+        try:
+            self.controller.new_game(setup)
+        except (FenError, InvalidPositionError) as exc:
+            self._show_error(f"Invalid start position: {exc}")
+            return
+        self.board.set_flipped(self.controller.session.human_color == BLACK)
+        self.refresh()
+
+    def rematch(self) -> None:
+        if self._confirm_abandon("Restart this game from the beginning?"):
+            self.controller.restart()
+
+    def resign(self) -> None:
+        if not self.controller.session.is_active:
+            return
+        if self.confirmations:
+            answer = QMessageBox.question(self, "Resign", "Resign this game?")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.controller.resign()
+
+    def _confirm_abandon(self, question: str) -> bool:
+        session = self.controller.session
+        if not self.confirmations or not session.is_active or session.ply == 0:
+            return True
+        answer = QMessageBox.question(
+            self, "ferz", f"{question}\nThe current game has not finished."
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _on_game_over(self, result: GameResult) -> None:
+        self.refresh()
+        if self.confirmations:
+            QTimer.singleShot(250, lambda: self._show_game_over(result))
+
+    def _show_game_over(self, result: GameResult) -> None:
+        if self.controller.session.result != result:
+            return  # undone or replaced in the meantime
+        dialog = GameOverDialog(result, self.controller.session.human_color, self)
+        dialog.exec()
+        if dialog.choice is GameOverChoice.NEW_GAME:
+            self.new_game()
+        elif dialog.choice is GameOverChoice.RESTART:
+            self.controller.restart()
+
+    def _show_error(self, message: str) -> None:
+        if self.confirmations:
+            QMessageBox.warning(self, "ferz", message)
+
+    def _show_shortcuts(self) -> None:
+        QMessageBox.information(
+            self,
+            "Keyboard shortcuts",
+            "Ctrl+N  New game\nCtrl+Shift+N  Rematch\nCtrl+Z  Undo move\nF  Flip board\n"
+            "Esc  Cancel selection or promotion\nCtrl+Q  Quit",
+        )
+
+    def _show_about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About ferz",
+            f"<b>ferz {__version__}</b><br>A chess engine written in pure Python.<br><br>"
+            "Desktop interface built with Qt (PySide6, LGPLv3). Piece artwork is original "
+            "to ferz.",
+        )
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._thinking_timer.stop()
+        self.controller.shutdown()
+        super().closeEvent(event)

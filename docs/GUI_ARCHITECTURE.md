@@ -41,15 +41,16 @@ anything changes.
 | `app` | GUI | process setup: WSLg display fix, `QApplication`, font, style sheet, icon | [done] |
 | `theme` | GUI | all colours, board themes, fonts, the Qt style sheet | [done] |
 | `assets/` | — | original piece SVGs and the app icon, loaded with `importlib.resources` | [done] |
-| `main_window` | GUI | layout, menus, shortcuts; wires widgets ↔ controller | [done, shell only] |
-| `session` | GUI | `GameSession`: initial FEN, move records, live `Position`, outcome, clocks | [planned] |
-| `controller` | GUI | `GameController`: turn logic, engine requests, stale-result checks, analysis queue | [planned] |
-| `runner` | worker | `SearchRunner`: one daemon thread executing engine jobs by priority | [planned] |
-| `settings` | GUI | `AppSettings` dataclass, validation, `QSettings` persistence | [planned] |
+| `main_window` | GUI | layout, menus, shortcuts, confirmations; wires widgets ↔ controller | [done] |
+| `session` | GUI | `GameSession` (no Qt): initial FEN, move records with SAN, live `Position`, result | [done] |
+| `controller` | GUI | `GameController`: turns, engine requests, stale-result checks, undo, review cursor | [done] |
+| `runner` | worker | `SearchRunner`: one daemon thread executing engine jobs by priority | [done] |
+| `settings` | GUI | `EngineSettings`/`GameSetup` (no Qt), presets; persistence in Phase 14 | [partial] |
 | `geometry` | — | Qt-free square ↔ cell ↔ pixel mapping for both orientations | [done] |
 | `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser | [done] |
 | `widgets/eval_bar`, `move_list`, panels | GUI | read-only views of controller state | [planned] |
-| `dialogs/` | GUI | new game, settings, game over | [planned] |
+| `widgets/board_area`, `player_panel` | GUI | board column layout, player strips | [done] |
+| `dialogs/` | GUI | new game and game over [done]; settings [planned] |
 
 ## State ownership
 
@@ -80,6 +81,29 @@ If any check fails, the result is dropped. Undo, restart, new game, resign, sett
 change the engine, and window close all cancel the job: they set its stop event and forget
 its id. A cancelled search still returns (the engine always returns a legal move), and the
 checks above drop that result.
+
+## Engine turn sequence [done]
+
+1. `human_move(uci)`:
+   - checks `can_move()`: not reviewing, the human's turn, no pending search;
+   - calls `session.play(uci)`, which validates the move with `parse_uci`;
+   - emits `changed`.
+2. `_after_change()` then does one of two things:
+   - if the game ended, it emits `game_over`;
+   - if it is the engine's turn, it calls `_start_engine_search()`. This submits a
+     `GAMEPLAY` job with a `Position.copy()` snapshot and the current `SearchLimits`, and
+     records `_PendingSearch(job_id, game_id, ply, side, started)`.
+3. The worker runs `engine.search(snapshot, limits, on_info=…, stop_event=…)`. `SearchInfo`
+   reports are throttled to one every 100 ms.
+4. `runner.finished` is queued to the GUI thread, and `_on_job_finished` applies the checks
+   listed above.
+5. If the claimable-draw policy applies (D19), the engine claims the draw. Otherwise
+   `session.play(best_move)` makes the move and `changed` is emitted.
+
+The engine owns one `Engine` instance (hash and overhead from `EngineSettings`). Engine
+maintenance (`new_game`, `set_hash_size`, move overhead) runs as `GAMEPLAY` jobs, in order,
+before the next search. Tests replace the engine with a scripted stand-in to force late
+results; disabling the job-id check makes 15 of the 21 controller tests fail.
 
 ## Analysis scheduling [planned]
 

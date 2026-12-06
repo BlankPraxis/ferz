@@ -198,3 +198,39 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
 - **Legality:** the widget can only send moves from `BoardState.legal_moves`, which come from
   `Position.legal_moves()`. When the game shows a different position, the board drops any
   selection, drag or chooser in progress.
+
+## Layout (Phase 11)
+
+- **Board column** (`widgets/board_area.py`):
+  - the engine's strip above the board and yours below;
+  - the strips swap when the board is flipped;
+  - the strips take the board's exact width, and the evaluation bar (Phase 13) takes its
+    height;
+  - the board side is a multiple of 8 px, centred in the column.
+- **Player strips:**
+  - avatar, name and detail: the engine's search limit and colour, or your colour;
+  - a status pill: "Thinking… 1.4 s · depth 5" (accent green) for the engine, and
+    "Your move" (muted) for you.
+- **Sidebar:** a fixed 380 px card containing, from top to bottom:
+  - the title;
+  - the game status line;
+  - a review banner, shown only while reviewing history;
+  - the history area (Phase 12);
+  - the action buttons Flip board, Undo, Resign and Claim draw, disabled when unavailable;
+  - the primary **New game** button.
+- **Menus:**
+  - Game: New game (Ctrl+N), Rematch (Ctrl+Shift+N), Undo (Ctrl+Z), Claim draw, Resign,
+    Quit (Ctrl+Q);
+  - View: Flip board (F);
+  - Help: Keyboard shortcuts (F1), About.
+- **Confirmations:** abandoning an unfinished game (New game, Rematch) and resigning both ask
+  first.
+- **Game-over dialog:**
+  - "You won" / "ferz won" / "Draw", the result (1-0 / 0-1 / ½-½) and the reason;
+  - Review game, Rematch, or New game.
+- **New Game dialog:**
+  - colour: White / Random / Black;
+  - opponent preset: Quick (depth 3), Standard (depth 6), Deep (3 s per move), or Custom,
+    which uses the current Settings;
+  - start position: standard, or FEN with live validation. "Start game" is disabled while
+    the FEN is invalid.

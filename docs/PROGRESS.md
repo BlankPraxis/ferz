@@ -57,9 +57,41 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
     this way.
 - The window temporarily lets one person play both sides; Phase 11 replaces this.
 
+### Phase 11 (gameplay): done (2026-12-06)
+- SAN:
+  - `ferz.core.san` and `Position.san()`, implemented early because move records need it;
+  - 29 tests, including all legal moves along random games against python-chess.
+- `GameSession` (no Qt): records, `position_at` replay, undo to the human's last decision,
+  resign, timeout, draw claims, and the automatic endings. 14 unit tests.
+- `SearchRunner`: one worker thread, priority queue, preemption, cancellation, error
+  reporting and shutdown. 7 tests, including delivery on the GUI thread and stopping an
+  infinite real search in under 1 s.
+- `GameController`: turns, stale-result checks, undo, restart, resign, claim draw, settings
+  changes and the review cursor. 21 tests use a scripted engine for late results;
+  disabling the job-id check makes 15 of them fail.
+- Window:
+  - `BoardArea` (strips aligned to the board) and `PlayerPanel`;
+  - sidebar actions, menus and shortcuts;
+  - New Game and Game Over dialogs and confirmations;
+  - 9 window tests, including mouse play against the real engine, shutdown during a 60 s
+    search, and event-loop gaps under 0.25 s.
+- Responsiveness:
+  - measured a GIL convoy effect (repaint 0.7 → 35–40 ms during a search);
+  - fixed it with cached two-layer painting (D18), so drag and select frames take 0.7 ms
+    during a search;
+  - `benchmarks/benchmark_gui.py` and BENCHMARKS §8.
+- Draw policy: D19.
+- Visual check: on WSLg I played moves as White and as Black against the real engine and
+  inspected screenshots. The strip and board misalignment and the spread-out sidebar were
+  found this way and fixed.
+- Known gaps:
+  - no move list yet (Phase 12);
+  - the first window paint is slow (about 0.3 s) when the engine starts searching
+    immediately (playing Black).
+
 ### Next
-Phase 11: `GameSession` (pure Python), `SearchRunner` (single worker thread), `GameController`
-(turns, stale-result checks), and new game, undo, restart, resign and game over.
+Phase 12: move list (SAN rows, badges column reserved for Phase 13), navigation buttons and
+keyboard shortcuts (←/→/Home/End), review banner wording with move numbers.
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

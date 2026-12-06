@@ -126,3 +126,47 @@ the −39 of the 100 ms match; LMR is kept (see `docs/DECISIONS.md` D12).
 | rook-ending | 6 | 13 | 21,790 | 7,259 | g2f3 |
 
 This run was on the slow end of this machine's range (compare 10–14 k NPS in §4).
+
+## 8. Desktop application responsiveness (`benchmark_gui.py`), revision b40a4cd-dirty
+
+- **Setup:** a 720×720 board on the offscreen Qt platform, with an infinite search running
+  on a second thread (as in the app).
+- **Platform:** PySide6 6.12.1 on the machine above.
+- **Method:** times are the duration of `QWidget.repaint()`; median / p90 / max over 40–80
+  frames.
+
+| Situation | Switch interval | Median | p90 | Max |
+|---|---|---:|---:|---:|
+| idle, full redraw | 5 ms | 1.58 ms | 1.92 ms | 2.86 ms |
+| idle, drag frame (cached base layer) | 5 ms | 0.57 ms | 0.83 ms | 1.04 ms |
+| search running, full redraw | 5 ms | 42.6 ms | 64.1 ms | 68.5 ms |
+| search running, drag frame | 5 ms | 0.77 ms | 1.07 ms | 6.0 ms |
+| search running, select/deselect click | 5 ms | 0.71 ms | 0.83 ms | 5.9 ms |
+
+**Before the base-layer cache:**
+
+- Every repaint was a full redraw: 35–40 ms median during a search (82 ms max).
+- Pinned to one core (`taskset`), the effect disappeared, with a 0.75 ms median. It is the
+  multi-core GIL convoy described in D18.
+- A 0.5 ms switch interval reduced full redraws to about 7 ms.
+- But with the GUI repainting continuously, the depth-6 search took about 1.2 s instead of
+  0.6–0.7 s, so the cache was chosen instead.
+
+**Main-window event loop:**
+
+- During a 1.5 s engine search, no event-loop pass takes longer than 0.25 s once the window
+  has painted.
+- This is checked by `tests/gui/test_main_window.py::test_ui_stays_responsive_while_the_engine_thinks`.
+
+**Think time behind the New Game presets.** Six positions from `BENCH_POSITIONS`, fresh
+32 MB table:
+
+| Preset | Limit | Mean | Max |
+|---|---|---:|---:|
+| Quick | depth 3 | 0.04 s | 0.14 s |
+| Standard | depth 6 | 0.43 s | 1.17 s |
+| Deep | 3 s per move | 3 s | 3 s |
+
+Depth 5 averaged 0.14 s and depth 7 0.80 s (max 2.22 s). Complex middlegames take longer
+than these benchmark positions. This run was faster than the §4 timings: the machine was
+less loaded.
