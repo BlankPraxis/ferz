@@ -19,6 +19,22 @@ py -3.12 -m venv .venv
 
 All commands below use `.venv/bin/python`; substitute `.venv\Scripts\python` on Windows.
 
+### Desktop application (optional)
+```bash
+.venv/bin/python -m pip install -e ".[dev,gui]"   # adds PySide6-Essentials
+.venv/bin/ferz gui
+```
+- **Windows:** works natively (`.venv\Scripts\ferz gui`).
+- **WSL2 with WSLg** (Windows 11, or Windows 10 with the WSL store app):
+  - `ferz gui` points Qt at the WSLg Wayland socket automatically (decision D15). No system
+    packages are needed.
+  - To use the X11 backend instead, install `libxcb-cursor0`
+    (`sudo apt install libxcb-cursor0`) and run with `QT_QPA_PLATFORM=xcb`.
+- **WSL without WSLg:** there is no display. Run the GUI from Windows instead, or use only
+  the offscreen tests.
+- **Engine-only installs:** without the extra, `ferz gui` prints an install hint and exits
+  with code 3.
+
 ## Checks
 ```bash
 .venv/bin/python -m pytest                     # fast suite (~1 min)
@@ -34,6 +50,9 @@ All commands below use `.venv/bin/python`; substitute `.venv\Scripts\python` on 
 - `tests/perft` — perft on reference positions (shallow by default, deep with `-m slow`).
 - `tests/integration` — API, search tactics, UCI subprocess tests, CLI entry points.
 - `tests/regression` — one test per significant bug found, named after the bug.
+- `tests/gui` — desktop application tests on Qt's offscreen platform. They are skipped
+  automatically when PySide6 is not installed. Set `FERZ_GUI_TEST_PLATFORM=wayland` to watch
+  them run on a real display.
 
 python-chess (`chess` on PyPI) is a **test-only** oracle used in differential tests. It must
 never be imported from `src/ferz`.

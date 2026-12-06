@@ -15,6 +15,21 @@ commands whose output is inspected (see `docs/PROGRESS.md` for results).
 | 7. Public interfaces | API polish, CLI (`play`, `analyze`, `perft`, `benchmark`), docs | integration tests for API and CLI | done |
 | 8. Packaging | sdist + wheel, twine check, isolated venv + pipx install test, CI workflow, README | package works outside the repository | done |
 
+## Phase II: desktop application (`ferz gui`)
+
+Design: `docs/GUI_DESIGN.md`; architecture: `docs/GUI_ARCHITECTURE.md`.
+
+| Phase | Scope | Acceptance criteria | Status |
+|---|---|---|---|
+| 9. GUI bootstrap | env inspection, PySide6 optional extra, `ferz gui`, window shell, theme, decisions | app launches (WSLg) and passes an offscreen check; non-GUI usage unaffected; Qt optional | done |
+| 10. Board | rendering, original piece SVGs, coordinate mapping, resizing, flip, click + drag moves, legal-move hints, promotion chooser | positions render correctly; legal moves submit, illegal ones are rejected; special moves render; mapping tests pass | |
+| 11. Gameplay | session, controller, background runner, cancellation, new game / colour choice, undo, restart, resign, game over | a full game vs ferz is playable; UI responsive during search; stale results cannot change a game | |
+| 12. History | SAN, move records, move list, navigation, live vs displayed position | correct SAN (differential vs python-chess); review never alters the live game; undo updates history | |
+| 13. Analysis | move classification (CPL + mate-aware), scheduling, annotations, eval bar, move review | ratings come from real searches; both colours consistent; mates handled; gameplay not slowed noticeably | |
+| 14. Settings | settings dialog, engine/search/analysis/clock options, persistence, restore defaults | settings validated, applied, and persisted; changes never corrupt a running game | |
+| 15. Polish | layout/theme refinement, animations, screenshots, profiling, usability fixes | coherent, responsive UI; remaining unverified platform aspects reported | |
+| 16. Release prep | packaging of assets, isolated installs, CI jobs, docs, version 0.2.0 | core-only and GUI installs verified outside the repo; distributions pass twine | |
+
 ## Stretch goals (not required for 0.1.0)
 - Match harness: done (`benchmarks/match.py`, variants within one code base). Still open:
   SPRT stopping rule, matches between git revisions, matches against external UCI engines.

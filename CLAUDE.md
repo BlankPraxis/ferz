@@ -9,12 +9,13 @@ runtime dependencies. Usable as a library (`import ferz`), a terminal program
 
 Start every session by reading `docs/PROGRESS.md` (current state + next steps),
 then `docs/ARCHITECTURE.md`. Decisions with rationale live in `docs/DECISIONS.md`.
-For any GUI work, read `docs/GUI_DESIGN.md` first. It explains the visual references in
-`docs/references/` and lists the open GUI decisions.
+For any GUI work, read `docs/GUI_DESIGN.md` (visual references in `docs/references/`) and
+`docs/GUI_ARCHITECTURE.md` first.
 
 ## Commands (Linux/macOS paths; on Windows use `.venv\Scripts\python`)
 ```bash
-.venv/bin/python -m pip install -e ".[dev]"     # dev install
+.venv/bin/python -m pip install -e ".[dev,gui]" # dev install (drop ,gui for engine-only)
+.venv/bin/ferz gui                                # desktop app (WSLg works out of the box)
 .venv/bin/python -m pytest                        # fast suite (~30 s); slow tests are skipped
 .venv/bin/python -m pytest -m slow                # deep perft + wheel install test (~4 min)
 .venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
@@ -38,6 +39,28 @@ Slow tests are marked `@pytest.mark.slow` and are deselected by default via `con
 - `ferz.core` must not import from `ferz.search`, `ferz.protocols` or `ferz.cli`.
   It imports only the pure data module `ferz.evaluation.psqt` (incremental PST accumulators).
 - Runtime code must never import `chess` (python-chess); it is a test-only oracle.
+
+## Desktop application (`ferz.gui`, optional PySide6 extra)
+Read `docs/GUI_DESIGN.md` (visual direction) and `docs/GUI_ARCHITECTURE.md` (components,
+state ownership, threading) before GUI work. Durable rules:
+- Qt is optional. Nothing outside `ferz.gui` imports it; `ferz.cli` loads `ferz.gui.app` lazily
+  and `ferz.gui.app` imports Qt only inside functions. `pip install .` must stay dependency-free.
+- The engine is the only authority on chess rules. Widgets never implement move rules; legal
+  moves come from `Position.legal_moves()` and every move is validated with `parse_uci`.
+- All engine work runs on the single runner thread (`ferz.gui.runner`, decision D17). The GUI
+  thread never calls `Engine` methods directly, and widgets are touched only on the GUI thread
+  (worker → GUI communication is via Qt signals).
+- Gameplay and analysis use separate `Engine` instances. Every engine result is checked against
+  (job id, game id, ply, side to move, legality) before it is applied; stale results are dropped.
+- Live position (owned by the session) and displayed position (a view cursor) are distinct;
+  history navigation never mutates the live position.
+- Scores from the engine are side-to-move relative; convert to White-relative only at the
+  display boundary and to mover-relative for move classification (see `docs/ALGORITHMS.md`).
+- GUI tests live in `tests/gui/` (offscreen Qt, `pytest.importorskip("PySide6")`, QtTest
+  helpers in `tests/gui/conftest.py`; no pytest-qt — D14). Pure logic gets Qt-free unit tests.
+- Visual claims need evidence: capture real screenshots of the running app (on WSLg,
+  `QWidget.grab()` inside the app works) and look at them; offscreen tests are not a
+  substitute for a visual check. Never present mock-ups as screenshots.
 
 ## Coding standards
 - Full type annotations; `mypy --strict` and `ruff` must pass.

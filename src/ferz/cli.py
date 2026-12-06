@@ -142,6 +142,42 @@ def cmd_play(args: argparse.Namespace) -> int:
     )
 
 
+GUI_INSTALL_HINT = """\
+The graphical interface needs the optional Qt dependency (PySide6). Install it with:
+    python -m pip install "ferz[gui]"
+or, from a source checkout of ferz:
+    python -m pip install ".[gui]"
+"""
+
+
+def cmd_gui(args: argparse.Namespace) -> int:
+    """Launch the desktop application. Qt is imported only here (it is an optional extra)."""
+    if args.fen:
+        Position.from_fen(args.fen)  # invalid FEN: reported by main() before Qt starts
+    try:
+        from ferz.gui.app import LaunchOptions, load_qt, run_gui
+
+        load_qt()
+    except ImportError as exc:
+        missing = exc.name or ""
+        if not missing.startswith(("PySide6", "shiboken6")):
+            raise
+        print(f"error: cannot start the graphical interface: {exc}", file=sys.stderr)
+        print(GUI_INSTALL_HINT, file=sys.stderr, end="")
+        return 3
+    color = {"white": WHITE, "black": BLACK, "random": None}.get(args.color or "")
+    limits = None
+    if args.depth is not None or args.movetime is not None or args.nodes is not None:
+        limits = SearchLimits(depth=args.depth, movetime=args.movetime, nodes=args.nodes)
+    options = LaunchOptions(
+        fen=args.fen,
+        player_color=color,
+        random_color=args.color == "random",
+        limits=limits,
+    )
+    return run_gui(options)
+
+
 # ---------------------------------------------------------------------------------- parser
 
 
@@ -175,6 +211,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_play.add_argument("--quiet", action="store_true", help="hide engine statistics")
     add_limit_args(p_play, default_depth=5)
     p_play.set_defaults(func=cmd_play)
+
+    p_gui = sub.add_parser(
+        "gui",
+        help="open the desktop application (needs the optional 'gui' extra)",
+        description="Open the desktop application. Options given here override the saved "
+        "settings for the first game only; use the in-app settings for everything else.",
+    )
+    p_gui.add_argument(
+        "--color", choices=["white", "black", "random"], help="your colour in the first game"
+    )
+    p_gui.add_argument("--fen", help="start the first game from this FEN")
+    p_gui.add_argument("--depth", type=int, help="engine search depth")
+    p_gui.add_argument("--movetime", type=int, help="engine milliseconds per move")
+    p_gui.add_argument("--nodes", type=int, help="engine node limit per move")
+    p_gui.set_defaults(func=cmd_gui)
 
     p_an = sub.add_parser("analyze", help="search a position and print the analysis")
     add_position_args(p_an)

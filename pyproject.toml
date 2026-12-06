@@ -15,6 +15,7 @@ keywords = ["chess", "chess-engine", "uci", "alpha-beta", "bitboard"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
+    "Environment :: X11 Applications :: Qt",
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
     "Operating System :: OS Independent",
@@ -37,6 +38,11 @@ dev = [
     "twine>=5",
     "chess>=1.10",
 ]
+# Optional desktop application (`ferz gui`). Qt is LGPL-licensed and dynamically linked; the
+# Essentials wheel (QtCore/Gui/Widgets/Svg/Test) is all ferz needs. Tested with 6.12.1.
+gui = [
+    "PySide6-Essentials>=6.8",
+]
 
 [project.scripts]
 ferz = "ferz.cli:main"
@@ -45,7 +51,7 @@ ferz = "ferz.cli:main"
 path = "src/ferz/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["src/ferz", "tests", "benchmarks", "docs", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/ferz", "tests", "benchmarks", "tools", "docs", "README.md", "LICENSE", "pyproject.toml"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ferz"]
@@ -86,6 +92,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["PLC0415", "N802", "SIM905"]  # str.split() keeps UCI token lists readable
 "benchmarks/**" = ["T201", "PLC0415"]
+# Qt is optional: these modules import PySide6 (and modules that need it) only when the GUI starts.
+"src/ferz/cli.py" = ["PLC0415"]
+"src/ferz/gui/app.py" = ["PLC0415"]
 
 [tool.mypy]
 python_version = "3.12"
