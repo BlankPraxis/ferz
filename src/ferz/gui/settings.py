@@ -224,14 +224,10 @@ class AppearanceSettings:
     highlight_check: bool = True
     orientation: Orientation = Orientation.PLAYER
     move_animation: MoveAnimation = MoveAnimation.NORMAL
-    sound_enabled: bool = True
-    sound_volume: int = 70  # percent
 
     def __post_init__(self) -> None:
         if self.board_theme not in BOARD_THEME_KEYS:
             raise ValueError(f"unknown board theme {self.board_theme!r}")
-        if not 0 <= self.sound_volume <= 100:
-            raise ValueError("sound volume must be 0..100")
 
     def flipped_for(self, human_color: int) -> bool:
         """Initial orientation of a new game (Black at the bottom?)."""

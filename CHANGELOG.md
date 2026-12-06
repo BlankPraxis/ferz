@@ -24,16 +24,12 @@ dependencies, and `ferz` with no arguments still starts UCI.
     blunder), using the centipawn loss against ferz's best move;
   - mate scores are handled, and ratings show pending and finished states;
   - the evaluation bar follows the position shown on the board.
-- **Sounds:** original, synthesised sounds for moves, captures, castling, checks, promotions
-  and the start and end of a game, with a volume setting. They play through the platform's own
-  player (`winsound`, `afplay`, or `paplay`/`pw-play`/`aplay` on Linux), so there is no new
-  dependency.
-- **Settings:** a settings dialog (board, opponent, analysis, sound, experimental search
-  features) whose preferences are validated and saved per user in a QSettings INI file.
+- **Settings:** a settings dialog (board, opponent, analysis, experimental search features)
+  whose preferences are validated and saved per user in a QSettings INI file.
 - **Engine API:** `Engine.config` and `Engine.set_config()` change the search features
   between searches.
-- **Packaging:** the wheel includes the GUI assets: 12 piece SVGs, the app icon, the check
-  mark and 7 sound files.
+- **Packaging:** the wheel includes the GUI assets: 12 piece SVGs, the app icon and the check
+  mark.
 
 Tested on Linux (WSL2 with WSLg, Wayland) with PySide6 6.12.1. Windows, macOS, X11 and
 high-DPI screens are untested.

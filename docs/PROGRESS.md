@@ -251,27 +251,6 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
   - core-only venv (no PySide6): 425 passed, 10 skipped;
   - ruff, ruff format and mypy --strict: clean.
 
-### Sounds (after Phase 16, at the owner's request): done (2026-12-06)
-- Seven original WAVs from `tools/generate_sounds.py`: move, capture, castle, check, promote,
-  start, end. Piece sounds are a modal model of wood on wood (D25); measured attack under
-  0.2 ms, about 80 ms long, centroid about 600 Hz. A test checks that the files match the
-  generator.
-- `gui/sound.py` (no Qt): SAN to sound, volume scaling, and the platform player (`winsound`,
-  `afplay`, `paplay`/`pw-play`/`aplay`). No new dependency.
-- Settings > Sound tab: on/off, volume and a test button; it shows the install hint when no
-  player exists. The slider is themed.
-- When sounds play: a move plays the sound its SAN implies; a new game plays the start sound;
-  the end of a game plays the end sound; undo, review and launch are silent.
-- Tests: `tests/unit/test_gui_sound.py` (22) and `tests/gui/test_sound.py` (7). They are
-  silent: an autouse fixture swaps in a player that finds nothing. The packaging test now
-  requires the sounds in the wheel and the sdist.
-- Playback on WSLg (2026-12-06): the owner installed `pulseaudio-utils`. ferz then chose
-  `paplay`, and all seven sounds played through ferz's `SoundPlayer` at 70 %, each accepted
-  by the WSLg PulseAudio server (`paplay` exit 0). Each `paplay` process lasted about
-  1.4 s, which is the server draining its buffer, not a measured start delay. The owner
-  listened to the WAV files and found them "good for now".
-- Not measured: the delay between a move and its sound reaching the speakers.
-
 ### Definition of done (spec §31): status
 - Verified on Linux (WSLg, Wayland) with automated tests and visual checks:
   - launch, resizable board and all 12 pieces;
