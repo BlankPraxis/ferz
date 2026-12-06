@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import fields, replace
 from typing import Final
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractButton,
     QCheckBox,
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSlider,
     QSpinBox,
     QStackedWidget,
     QTabWidget,
@@ -106,6 +107,7 @@ def _spin(low: int, high: int, suffix: str = "", step: int = 1) -> QSpinBox:
 class SettingsDialog(QDialog):
     applied = Signal(object)  # Preferences
     clear_hash_requested = Signal()
+    test_sound_requested = Signal(int)  # volume
 
     def __init__(
         self,
@@ -113,6 +115,7 @@ class SettingsDialog(QDialog):
         location: str = "",
         confirm_hash: Callable[[int], bool] | None = None,
         parent: QWidget | None = None,
+        sound_problem: str = "",
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
@@ -126,6 +129,7 @@ class SettingsDialog(QDialog):
         self.tabs.addTab(self._board_tab(), "Board")
         self.tabs.addTab(self._opponent_tab(), "Opponent")
         self.tabs.addTab(self._analysis_tab(), "Analysis")
+        self.tabs.addTab(self._sound_tab(sound_problem), "Sound")
         self.tabs.addTab(self._advanced_tab(location), "Advanced")
         layout.addWidget(self.tabs)
         self.status = _note("")
@@ -173,6 +177,53 @@ class SettingsDialog(QDialog):
             form.addRow(box)
         form.addRow(_note("Board settings apply immediately and never affect the game."))
         return page
+
+    def _sound_tab(self, problem: str) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+        self.sound_enabled = QCheckBox("Play sounds for moves, captures, checks and game results")
+        form.addRow(self.sound_enabled)
+        row = QHBoxLayout()
+        self.sound_volume = QSlider(Qt.Orientation.Horizontal)
+        self.sound_volume.setRange(0, 100)
+        self.sound_volume.setSingleStep(5)
+        self.sound_volume.setPageStep(10)
+        self.sound_volume.setAccessibleName("Sound volume")
+        self.volume_label = QLabel()
+        self.volume_label.setMinimumWidth(40)
+        self.sound_volume.valueChanged.connect(lambda v: self.volume_label.setText(f"{v} %"))
+        row.addWidget(self.sound_volume, 1)
+        row.addWidget(self.volume_label)
+        form.addRow("Volume", row)
+        self.test_sound = QPushButton("Play a test sound")
+        self.test_sound.clicked.connect(self._request_test_sound)
+        test_row = QHBoxLayout()
+        test_row.addWidget(self.test_sound)
+        test_row.addStretch(1)
+        form.addRow("", test_row)
+        self.sound_enabled.toggled.connect(self._update_sound_controls)
+        self.sound_problem = QLabel(problem)
+        self.sound_problem.setObjectName("error")
+        self.sound_problem.setWordWrap(True)
+        self.sound_problem.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.sound_problem.setVisible(bool(problem))
+        self._sound_possible = not problem
+        form.addRow(self.sound_problem)
+        form.addRow(
+            _note(
+                "Sound settings apply immediately. The sounds are original to ferz, "
+                "synthesised from a model of wooden pieces on a board."
+            )
+        )
+        return page
+
+    def _request_test_sound(self) -> None:
+        self.test_sound_requested.emit(self.sound_volume.value())
+
+    def _update_sound_controls(self) -> None:
+        on = self.sound_enabled.isChecked()
+        self.sound_volume.setEnabled(on)
+        self.test_sound.setEnabled(on and self._sound_possible)
 
     def _opponent_tab(self) -> QWidget:
         page = QWidget()
@@ -306,6 +357,10 @@ class SettingsDialog(QDialog):
         self.board_theme.setCurrentIndex(self.board_theme.findData(a.board_theme))
         self.orientation.setCurrentIndex(self.orientation.findData(a.orientation))
         self.move_animation.setCurrentIndex(self.move_animation.findData(a.move_animation))
+        self.sound_enabled.setChecked(a.sound_enabled)
+        self.sound_volume.setValue(a.sound_volume)
+        self.volume_label.setText(f"{a.sound_volume} %")
+        self._update_sound_controls()
         self.show_coordinates.setChecked(a.show_coordinates)
         self.show_legal_moves.setChecked(a.show_legal_moves)
         self.highlight_last_move.setChecked(a.highlight_last_move)
@@ -351,6 +406,8 @@ class SettingsDialog(QDialog):
             highlight_check=self.highlight_check.isChecked(),
             orientation=self.orientation.currentData(),
             move_animation=self.move_animation.currentData(),
+            sound_enabled=self.sound_enabled.isChecked(),
+            sound_volume=self.sound_volume.value(),
         )
         features = replace(
             SearchConfig(), **{name: box.isChecked() for name, box in self.features.items()}

@@ -209,6 +209,12 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
   more than four pieces do not. Moves made by drag-and-drop do not slide again; a click
   during a slide completes it at once.
 - **Coordinates** are at least 10 px high, so they stay legible on small boards.
+- **Sounds (D25):**
+  - a wooden placement for a move, a harder clack for a capture, two landings for castling;
+  - a placement with a short bell for check, a rising chime for promotion, and soft chords
+    for a new game and the end of a game.
+  - Settings > Sound has an on/off switch, a volume slider with a test button, and the
+    install hint when no audio player exists.
 
 ## Layout (Phase 11)
 

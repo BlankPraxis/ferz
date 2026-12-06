@@ -37,6 +37,16 @@ if find_spec("PySide6") is not None:
             QSettings.setPath(QSettings.Format.IniFormat, scope, str(path))
         yield
 
+    @pytest.fixture(autouse=True)
+    def silent_sound(monkeypatch: pytest.MonkeyPatch) -> None:
+        """Windows built without an explicit player get one that finds no audio player."""
+        from ferz.gui import main_window
+        from ferz.gui.sound import SoundPlayer
+
+        monkeypatch.setattr(
+            main_window, "SoundPlayer", lambda: SoundPlayer(platform="test", which=lambda _: None)
+        )
+
     def process_events(duration: float = 0.0) -> None:
         """Run the Qt event loop for ``duration`` seconds (at least one pass)."""
         end = time.monotonic() + duration

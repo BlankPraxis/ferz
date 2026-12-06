@@ -22,6 +22,9 @@ import ferz
 ROOT = Path(__file__).resolve().parents[2]
 PIECES = {f"{c}{p}.svg" for c in "wb" for p in "KQRBNP"}
 ICONS = {"ferz.svg", "check.svg"}
+SOUNDS = {
+    f"{name}.wav" for name in ("move", "capture", "castle", "check", "promote", "start", "end")
+}
 NETWORK_ERRORS = ("No matching distribution", "Could not find a version", "connection", "resolve")
 
 pytestmark = pytest.mark.slow
@@ -90,6 +93,7 @@ def test_wheel_contents_and_metadata(dist: Path) -> None:
     assets = "ferz/gui/assets"
     assert {n.rsplit("/", 1)[1] for n in names if n.startswith(f"{assets}/pieces/")} == PIECES
     assert {n.rsplit("/", 1)[1] for n in names if n.startswith(f"{assets}/icons/")} == ICONS
+    assert {n.rsplit("/", 1)[1] for n in names if n.startswith(f"{assets}/sounds/")} == SOUNDS
     assert "ferz/py.typed" in names
     assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)
     assert not any(n.startswith(("tests/", "docs/", "benchmarks/")) for n in names)
@@ -112,6 +116,8 @@ def test_sdist_contents(dist: Path) -> None:
         "pyproject.toml",
         "src/ferz/gui/assets/icons/check.svg",
         "src/ferz/gui/assets/pieces/wK.svg",
+        "src/ferz/gui/assets/sounds/move.wav",
+        "tools/generate_sounds.py",
         "docs/images/gui-game.png",
         "tests/gui/conftest.py",
     ):
@@ -152,7 +158,9 @@ from ferz.gui.widgets.board import PieceRenderer
 renderer = PieceRenderer()
 for piece in [t | c << 3 for t in range(1, 7) for c in (0, 1)]:
     assert not renderer.pixmap(piece, 64, 1.0).isNull()
-w = MainWindow(gapp.LaunchOptions(limits=SearchLimits(depth=1)))
+from ferz.gui.sound import SoundPlayer
+silent = SoundPlayer(which=lambda _: None)
+w = MainWindow(gapp.LaunchOptions(limits=SearchLimits(depth=1)), sound=silent)
 w.confirmations = False
 w.show()
 c = w.controller

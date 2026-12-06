@@ -92,7 +92,11 @@ ferz gui --color black --depth 4   # override the saved settings (not saved)
   blunder) from the centipawn loss against ferz's best move. An evaluation bar follows the
   position on the board. Step through the moves with the arrow keys or the move list to see
   each rating and why it was given.
-- Settings (Game → Settings, Ctrl+,): board colours, orientation, piece animation, highlights,
+- Sounds for moves, captures, castling, checks, promotions and the end of the game, original to
+  ferz (synthesised from a model of wooden pieces on a board). Windows and macOS play them
+  out of the box; on Linux, including WSL, ferz uses `paplay`, `pw-play` or `aplay`, for
+  example from `sudo apt install pulseaudio-utils`.
+- Settings (Game → Settings, Ctrl+,): board colours, orientation, piece animation, sound, highlights,
   search limit (depth, time per move, nodes, or a game clock with increment), hash size,
   analysis depth and the experimental search features. They are saved per user
   (`~/.config/ferz/ferz.ini` on Linux, `%APPDATA%\ferz\ferz.ini` on Windows).

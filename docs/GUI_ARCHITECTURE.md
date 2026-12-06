@@ -52,6 +52,7 @@ anything changes.
 | `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser, move animation | [done] |
 | `motion` | — | Qt-free plan of which pieces slide where between two positions (D24) | [done] |
 | `move_entry` | — | Qt-free matching of a typed SAN/UCI move against the legal moves | [done] |
+| `sound` | — | Qt-free sound effects: SAN → sound, volume scaling, platform player (D25) | [done] |
 | `widgets/move_list` | GUI | SAN table (model + delegate), quality badge slots, click to review | [done] |
 | `widgets/icons` | GUI | navigation icons painted at runtime (no font glyphs) | [done] |
 | `widgets/eval_bar`, `widgets/review_panel` | GUI | evaluation bar (animated), review of the displayed move | [done] |

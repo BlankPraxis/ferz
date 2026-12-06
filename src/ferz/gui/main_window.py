@@ -37,6 +37,7 @@ from ferz.gui.preferences_store import PreferenceStore
 from ferz.gui.runner import Priority
 from ferz.gui.session import AnalysisState, GameResult, MoveRecord
 from ferz.gui.settings import EngineSettings, GameSetup, Preferences
+from ferz.gui.sound import Sound, SoundPlayer, sound_for_san
 from ferz.gui.widgets.board import BoardWidget
 from ferz.gui.widgets.board_area import BoardArea
 from ferz.gui.widgets.eval_bar import EvalBar
@@ -56,8 +57,11 @@ class MainWindow(QMainWindow):
         options: LaunchOptions,
         controller: GameController | None = None,
         store: PreferenceStore | None = None,
+        sound: SoundPlayer | None = None,
     ) -> None:
         super().__init__()
+        self.sound = sound or SoundPlayer()
+        self._sound_key: tuple[int, int, bool] | None = None  # (game id, ply, game over)
         self.setWindowTitle("ferz — Chess")
         self.setMinimumSize(QSize(900, 620))
         self.resize(1320, 880)
@@ -274,7 +278,32 @@ class MainWindow(QMainWindow):
             return self.bottom_panel, self.top_panel
         return self.top_panel, self.bottom_panel
 
+    def _play_sounds(self) -> None:
+        """Sound for what changed in the live game since the last refresh (D25).
+
+        A new move plays its sound (from its SAN), a new game the start sound, and the end of
+        a game the end sound. Undo, history review and settings changes are silent.
+        """
+        session = self.controller.session
+        key = (session.game_id, session.ply, session.result is not None)
+        previous, self._sound_key = self._sound_key, key
+        a = self.preferences.appearance
+        if previous is None or previous == key or not a.sound_enabled:
+            return
+        volume = a.sound_volume
+        if key[0] != previous[0]:
+            if session.ply == 0:
+                self.sound.play(Sound.START, volume)
+            return
+        if key[1] > previous[1]:
+            self.sound.play(sound_for_san(session.records[-1].san), volume)
+            if key[2] and not previous[2]:  # the move ended the game
+                QTimer.singleShot(180, lambda: self.sound.play(Sound.END, volume))
+        elif key[2] and not previous[2]:  # resignation, flag fall or a claimed draw
+            self.sound.play(Sound.END, volume)
+
     def refresh(self) -> None:
+        self._play_sounds()
         c = self.controller
         session = c.session
         show_ratings = c.analysis_settings.show_ratings
@@ -471,9 +500,14 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         dialog = SettingsDialog(
-            self.current_preferences(), self.store.location, self._confirm_hash, self
+            self.current_preferences(),
+            self.store.location,
+            self._confirm_hash,
+            self,
+            sound_problem="" if self.sound.available else self.sound.hint,
         )
         dialog.applied.connect(lambda p: dialog.show_message(self.apply_preferences(p)))
+        dialog.test_sound_requested.connect(lambda volume: self.sound.play(Sound.MOVE, volume))
         dialog.clear_hash_requested.connect(self.controller.clear_hash)
         self.settings_dialog = dialog  # reachable from tests while open
         dialog.exec()
@@ -617,6 +651,7 @@ class MainWindow(QMainWindow):
         self._thinking_timer.stop()
         self._clock_display_timer.stop()
         self.controller.shutdown()
+        self.sound.close()
         super().closeEvent(event)
 
 

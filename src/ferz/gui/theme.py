@@ -165,6 +165,15 @@ QComboBox QAbstractItemView {{
     background: {c.panel_alt}; color: {c.text}; selection-background-color: {c.panel_raised};
     border: 1px solid {c.border};
 }}
+QSlider::groove:horizontal {{ height: 4px; background: {c.panel_raised}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {c.accent}; border-radius: 2px; }}
+QSlider::sub-page:horizontal:disabled {{ background: {c.text_faint}; }}
+QSlider::handle:horizontal {{
+    width: 14px; height: 14px; margin: -5px 0; border-radius: 7px;
+    background: {c.text}; border: 1px solid {c.border};
+}}
+QSlider::handle:horizontal:hover {{ border: 1px solid {c.accent}; }}
+QSlider:focus {{ outline: none; }}
 QCheckBox, QRadioButton {{ spacing: 8px; }}
 QCheckBox:disabled, QRadioButton:disabled {{ color: {c.text_faint}; }}
 QCheckBox::indicator, QRadioButton::indicator {{
