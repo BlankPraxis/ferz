@@ -6,6 +6,7 @@ Usage: python benchmarks/benchmark_movegen.py [--repeat N]
 from __future__ import annotations
 
 import argparse
+import functools
 import statistics
 import time
 from collections.abc import Callable
@@ -64,7 +65,7 @@ def main() -> None:
     ):
         pos = Position(fen)
         nodes = perft(pos, depth)
-        elapsed = _best_of(args.repeat, lambda pos=pos, depth=depth: perft(pos, depth))
+        elapsed = _best_of(args.repeat, functools.partial(perft, pos, depth))
         rates.append(nodes / elapsed)
         print(
             f"perft {name} d{depth}: {nodes:>9,} nodes in {elapsed:6.3f}s "
