@@ -332,5 +332,5 @@ appears only on multi-core machines. Pinned to one core it vanished. Two fixes w
   - undo, history review and launching the application are silent.
 - **Tests** never make a sound: the GUI tests replace the player with one that finds no
   audio player, or with a recorder.
-- **Not verified:** actual audio output. This machine has no player installed, so playback
-  was tested with a fake player only.
+- **Verified on WSLg** with `paplay` (installed by the owner): all seven sounds were accepted
+  by the PulseAudio server. Windows (`winsound`) and macOS (`afplay`) playback are untested.

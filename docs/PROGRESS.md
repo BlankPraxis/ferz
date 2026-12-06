@@ -265,9 +265,12 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
 - Tests: `tests/unit/test_gui_sound.py` (22) and `tests/gui/test_sound.py` (7). They are
   silent: an autouse fixture swaps in a player that finds nothing. The packaging test now
   requires the sounds in the wheel and the sdist.
-- **Not verified:** audible playback. This machine has no audio player (`pulseaudio-utils`
-  is not installed, and installing system packages needs the owner). Linux players were
-  exercised only through a fake spawner.
+- Playback on WSLg (2026-12-06): the owner installed `pulseaudio-utils`. ferz then chose
+  `paplay`, and all seven sounds played through ferz's `SoundPlayer` at 70 %, each accepted
+  by the WSLg PulseAudio server (`paplay` exit 0). Each `paplay` process lasted about
+  1.4 s, which is the server draining its buffer, not a measured start delay. The owner
+  listened to the WAV files and found them "good for now".
+- Not measured: the delay between a move and its sound reaching the speakers.
 
 ### Definition of done (spec §31): status
 - Verified on Linux (WSLg, Wayland) with automated tests and visual checks:
