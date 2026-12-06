@@ -22,14 +22,17 @@ from ferz import __version__
 from ferz.core.constants import BLACK, WHITE
 from ferz.core.fen import FenError
 from ferz.core.position import InvalidPositionError
+from ferz.gui import theme
 from ferz.gui.app import LaunchOptions
 from ferz.gui.controller import GameController
 from ferz.gui.dialogs.game_over_dialog import GameOverChoice, GameOverDialog
 from ferz.gui.dialogs.new_game_dialog import NewGameDialog
-from ferz.gui.session import GameResult
+from ferz.gui.session import GameResult, MoveRecord
 from ferz.gui.settings import EngineSettings, GameSetup
 from ferz.gui.widgets.board import BoardWidget
 from ferz.gui.widgets.board_area import BoardArea
+from ferz.gui.widgets.icons import nav_icon
+from ferz.gui.widgets.move_list import MoveCell, MoveListView
 from ferz.gui.widgets.player_panel import PlayerPanel
 
 SIDEBAR_WIDTH = 380
@@ -108,8 +111,34 @@ class MainWindow(QMainWindow):
         self.review_banner.hide()
         side.addWidget(self.review_banner)
 
-        self.history_slot = QVBoxLayout()  # move list and review (Phases 12-13)
-        self.history_slot.addStretch(1)
+        self.history_slot = QVBoxLayout()  # move list, then the move review (Phase 13)
+        self.history_slot.setSpacing(8)
+        moves_heading = QLabel("Moves")
+        moves_heading.setObjectName("heading")
+        self.history_slot.addWidget(moves_heading)
+        self.move_list = MoveListView()
+        self.move_list.setMinimumHeight(140)
+        self.move_list.ply_selected.connect(self.controller.set_display_ply)
+        self.history_slot.addWidget(self.move_list, stretch=1)
+        nav = QHBoxLayout()
+        nav.setSpacing(6)
+        self.nav_buttons: dict[str, QPushButton] = {}
+        for key, tip, slot in (
+            ("first", "Start position (Home)", self.controller.go_first),
+            ("previous", "Previous move (←)", self.controller.go_previous),
+            ("next", "Next move (→)", self.controller.go_next),
+            ("last", "Current position (End)", self.controller.go_live),
+        ):
+            button = QPushButton()
+            button.setObjectName("nav")
+            button.setIcon(nav_icon(key, theme.COLORS.text, theme.COLORS.text_faint))
+            button.setIconSize(QSize(22, 22))
+            button.setToolTip(tip)
+            button.setAccessibleName(tip.split(" (")[0])
+            button.clicked.connect(slot)
+            nav.addWidget(button)
+            self.nav_buttons[key] = button
+        self.history_slot.addLayout(nav)
         side.addLayout(self.history_slot, stretch=1)
 
         grid = QGridLayout()
@@ -169,6 +198,14 @@ class MainWindow(QMainWindow):
         self.view_menu = self.menuBar().addMenu("&View")
         self.flip_action = self._action("&Flip board", "F", self.flip_board)
         self.view_menu.addAction(self.flip_action)
+        self.view_menu.addSeparator()
+        for text, key, slot in (
+            ("Start position", "Home", self.controller.go_first),
+            ("Previous move", "Left", self.controller.go_previous),
+            ("Next move", "Right", self.controller.go_next),
+            ("Current position", "End", self.controller.go_live),
+        ):
+            self.view_menu.addAction(self._action(text, key, slot))
 
         help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction(self._action("&Keyboard shortcuts", "F1", self._show_shortcuts))
@@ -208,11 +245,28 @@ class MainWindow(QMainWindow):
         self.status.setText(text)
 
         if c.reviewing:
-            where = f"after ply {c.display_ply}" if c.display_ply else "at the start"
-            self.review_banner.setText(f"Reviewing the position {where} — back to game")
+            ply = c.display_ply
+            where = move_label(session.records[ply - 1]) if ply else "the start position"
+            self.review_banner.setText(f"Reviewing {where} — back to game")
             self.review_banner.show()
         else:
             self.review_banner.hide()
+
+        records = session.records
+        first_side = records[0].color if records else session.side_to_move
+        first_number = records[0].move_number if records else session.position.fullmove
+        self.move_list.move_model.set_moves(
+            [MoveCell(r.san) for r in records], first_side, first_number
+        )
+        self.move_list.show_ply(c.display_ply, follow=not c.reviewing)
+        at_start = c.display_ply == 0
+        for key, enabled in (
+            ("first", not at_start),
+            ("previous", not at_start),
+            ("next", c.reviewing),
+            ("last", c.reviewing),
+        ):
+            self.nav_buttons[key].setEnabled(enabled)
 
         active = session.is_active
         can_undo = c.can_undo()
@@ -314,7 +368,8 @@ class MainWindow(QMainWindow):
             self,
             "Keyboard shortcuts",
             "Ctrl+N  New game\nCtrl+Shift+N  Rematch\nCtrl+Z  Undo move\nF  Flip board\n"
-            "Esc  Cancel selection or promotion\nCtrl+Q  Quit",
+            "←  /  →  Previous / next move\nHome  /  End  Start / current position\n"
+            "Esc  Cancel selection or promotion\nF1  This help\nCtrl+Q  Quit",
         )
 
     def _show_about(self) -> None:
@@ -330,3 +385,9 @@ class MainWindow(QMainWindow):
         self._thinking_timer.stop()
         self.controller.shutdown()
         super().closeEvent(event)
+
+
+def move_label(record: MoveRecord) -> str:
+    """``"12. Nf3"`` for White's move, ``"12… Nc6"`` for Black's."""
+    dots = "." if record.color == WHITE else "…"
+    return f"{record.move_number}{dots} {record.san}"

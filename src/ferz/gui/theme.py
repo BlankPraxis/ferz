@@ -135,7 +135,7 @@ QTableView {{
     selection-background-color: transparent; outline: 0;
 }}
 QHeaderView::section {{
-    background: {c.panel}; color: {c.text_faint}; border: none; padding: 4px 6px;
+    background: {c.panel}; color: {c.text_faint}; border: none; padding: 4px 12px;
 }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{

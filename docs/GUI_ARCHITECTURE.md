@@ -48,7 +48,9 @@ anything changes.
 | `settings` | GUI | `EngineSettings`/`GameSetup` (no Qt), presets; persistence in Phase 14 | [partial] |
 | `geometry` | — | Qt-free square ↔ cell ↔ pixel mapping for both orientations | [done] |
 | `widgets/board` | GUI | painting, piece pixmap cache, drag/click input, promotion chooser | [done] |
-| `widgets/eval_bar`, `move_list`, panels | GUI | read-only views of controller state | [planned] |
+| `widgets/move_list` | GUI | SAN table (model + delegate), quality badge slots, click to review | [done] |
+| `widgets/icons` | GUI | navigation icons painted at runtime (no font glyphs) | [done] |
+| `widgets/eval_bar`, review panel | GUI | read-only views of controller state | [planned] |
 | `widgets/board_area`, `player_panel` | GUI | board column layout, player strips | [done] |
 | `dialogs/` | GUI | new game and game over [done]; settings [planned] |
 
@@ -64,6 +66,22 @@ anything changes.
   to jobs. It never calls `Engine` methods directly (D17).
 - **Settings**: `AppSettings` (immutable dataclass). The controller keeps the current value.
   Engine-affecting changes are applied by jobs on the worker thread.
+
+## Move history and navigation [done]
+
+- The move list is a view: on every controller `changed` signal the window rebuilds the list of
+  `MoveCell`s from `session.records`. The model resets only when the shape changes (number of
+  moves, side of the first move, first move number); otherwise it emits `dataChanged` for the
+  cells that differ, so annotations can update in place (Phase 13).
+- Row/column ↔ ply mapping (`ply_at`, `cell_of`) handles games that start with Black to
+  move; the empty White cell of the first row shows "…" and is not clickable.
+- Clicking a move calls `controller.set_display_ply(ply)`. The buttons, the arrow keys and
+  Home/End call `go_first`/`go_previous`/`go_next`/`go_live`. Selecting the newest move is
+  the same as returning to the live game.
+- While following the live game the list scrolls to the newest move; while reviewing it
+  keeps the reviewed move in view, and an engine reply that arrives meanwhile is appended
+  without moving the cursor.
+- The list never takes keyboard focus, so the arrow keys always navigate the game.
 
 ## Search lifecycle and stale results
 

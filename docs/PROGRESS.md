@@ -89,9 +89,26 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
   - the first window paint is slow (about 0.3 s) when the engine starts searching
     immediately (playing Black).
 
+### Phase 12 (history): done (2026-12-06)
+- `widgets/move_list.py`: `MoveListModel` (incremental updates, games starting with Black),
+  `_MoveDelegate` (current-move highlight, quality badge or pending marker), `MoveListView`
+  (click to review, follows the newest move, never takes focus).
+- Navigation: buttons with painted icons (`widgets/icons.py`), View-menu actions and the
+  ←/→/Home/End shortcuts; buttons are disabled when they would do nothing.
+- Review banner names the move: "Reviewing 5. O-O — back to game".
+- Tests: 17 in `tests/gui/test_move_list.py` (SAN rows, click to review without touching the
+  live game, keyboard navigation, engine reply while reviewing, undo, Black-first games,
+  scrolling, icons) and 4 mapping tests. Full fast suite: 490 passed, 22 skipped.
+- Visual check on WSLg (real screenshots, live and review states). It found that the ⏮/⏭
+  glyphs are missing from the UI font (rendered as empty boxes), so the icons are now painted;
+  it also found the column headers 6 px left of the moves (fixed).
+- SAN itself was done in Phase 11 (differential tests against python-chess).
+
 ### Next
-Phase 12: move list (SAN rows, badges column reserved for Phase 13), navigation buttons and
-keyboard shortcuts (←/→/Home/End), review banner wording with move numbers.
+Phase 13: analysis service (`ferz/analysis.py`, no Qt), classification with centralised
+thresholds, separate analysis engine on the runner at ANALYSIS priority, badges in the list
+(slots exist: `MoveCell.quality`/`pending`) and on the board, evaluation bar, move review
+panel, ALGORITHMS.md section.
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

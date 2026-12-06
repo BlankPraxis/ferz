@@ -24,7 +24,7 @@ Design: `docs/GUI_DESIGN.md`; architecture: `docs/GUI_ARCHITECTURE.md`.
 | 9. GUI bootstrap | env inspection, PySide6 optional extra, `ferz gui`, window shell, theme, decisions | app launches (WSLg) and passes an offscreen check; non-GUI usage unaffected; Qt optional | done |
 | 10. Board | rendering, original piece SVGs, coordinate mapping, resizing, flip, click + drag moves, legal-move hints, promotion chooser | positions render correctly; legal moves submit, illegal ones are rejected; special moves render; mapping tests pass | done |
 | 11. Gameplay | session, controller, background runner, cancellation, new game / colour choice, undo, restart, resign, game over | a full game vs ferz is playable; UI responsive during search; stale results cannot change a game | done |
-| 12. History | SAN, move records, move list, navigation, live vs displayed position | correct SAN (differential vs python-chess); review never alters the live game; undo updates history | |
+| 12. History | SAN, move records, move list, navigation, live vs displayed position | correct SAN (differential vs python-chess); review never alters the live game; undo updates history | done |
 | 13. Analysis | move classification (CPL + mate-aware), scheduling, annotations, eval bar, move review | ratings come from real searches; both colours consistent; mates handled; gameplay not slowed noticeably | |
 | 14. Settings | settings dialog, engine/search/analysis/clock options, persistence, restore defaults | settings validated, applied, and persisted; changes never corrupt a running game | |
 | 15. Polish | layout/theme refinement, animations, screenshots, profiling, usability fixes | coherent, responsive UI; remaining unverified platform aspects reported | |

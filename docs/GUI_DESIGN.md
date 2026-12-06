@@ -214,14 +214,19 @@ The board is one custom-painted `QWidget`. It is not built from 64 child widgets
 - **Sidebar:** a fixed 380 px card containing, from top to bottom:
   - the title;
   - the game status line;
-  - a review banner, shown only while reviewing history;
-  - the history area (Phase 12);
+  - a review banner, shown only while reviewing history: "Reviewing 12. Nf3 — back to
+    game" (White's moves use `.`, Black's `…`); clicking it returns to the live game;
+  - the history area: a "Moves" heading, the move table (number, White, Black; SAN; the
+    displayed move highlighted on a raised rounded cell; a right-hand slot per move for the
+    Phase 13 quality badge) and four navigation buttons (start, previous, next, current)
+    with icons painted at runtime;
   - the action buttons Flip board, Undo, Resign and Claim draw, disabled when unavailable;
   - the primary **New game** button.
 - **Menus:**
   - Game: New game (Ctrl+N), Rematch (Ctrl+Shift+N), Undo (Ctrl+Z), Claim draw, Resign,
     Quit (Ctrl+Q);
-  - View: Flip board (F);
+  - View: Flip board (F), Start position (Home), Previous move (←), Next move (→),
+    Current position (End);
   - Help: Keyboard shortcuts (F1), About.
 - **Confirmations:** abandoning an unfinished game (New game, Rematch) and resigning both ask
   first.
