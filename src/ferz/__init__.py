@@ -25,7 +25,7 @@ from ferz.search.engine import Engine
 from ferz.search.limits import SearchInfo, SearchLimits, SearchResult
 from ferz.search.search import SearchConfig
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "BLACK",

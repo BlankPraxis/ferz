@@ -258,7 +258,8 @@ def classify(
     cpl = max(0, best_cp - played_cp)
     if cpl == 0:
         return t.for_cpl(0), 0, "no measurable loss"
-    return t.for_cpl(cpl), cpl, f"{cpl} centipawns worse than the best move"
+    unit = "centipawn" if cpl == 1 else "centipawns"
+    return t.for_cpl(cpl), cpl, f"{cpl} {unit} worse than the best move"
 
 
 def _searched(result: SearchResult, stop: threading.Event | None) -> bool:

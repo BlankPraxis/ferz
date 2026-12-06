@@ -50,3 +50,13 @@ def test_engine_search_does_not_mutate_callers_position() -> None:
     before = pos.fen(), pos.hash, list(pos.history)
     Engine().search(pos, SearchLimits(nodes=777))
     assert (pos.fen(), pos.hash, list(pos.history)) == before
+
+
+def test_a_one_centipawn_loss_is_singular() -> None:
+    # The review panel showed "1 centipawns worse than the best move" (found in Phase 16).
+    from ferz.analysis import Score, classify
+
+    _, cpl, reason = classify(Score(35), Score(34))
+    assert cpl == 1 and reason == "1 centipawn worse than the best move"
+    _, cpl, reason = classify(Score(35), Score(33))
+    assert reason == "2 centipawns worse than the best move"

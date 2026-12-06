@@ -1,6 +1,6 @@
 # Progress
 
-## Phase II — desktop application (current)
+## Phase II — desktop application (complete, version 0.2.0)
 Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.md`.
 
 ### Phase 9 (GUI bootstrap): done (2026-12-06)
@@ -217,16 +217,60 @@ Roadmap: `docs/ROADMAP.md` phases 9–16. Architecture: `docs/GUI_ARCHITECTURE.m
   high-DPI screens (the test screen has a device-pixel ratio of 1.0), and screen readers
   (accessible names and descriptions are set but were not tried with Orca or NVDA).
 
-### Next
-Phase 16: packaging and release preparation:
-- `pip install ".[gui]"` and `pipx install ".[gui]"` in clean venvs outside the repo;
-- wheel contents (piece SVGs, `check.svg`, icon);
-- the CI GUI job;
-- the slow suite;
-- version 0.2.0 when appropriate.
+### Phase 16 (packaging and release preparation): done (2026-12-06)
+- Version 0.2.0 and `CHANGELOG.md`, which is included in the sdist. `hatchling` was added to
+  the `dev` extra, so the packaging test can build without isolation on a fresh install.
+- `tests/integration/test_packaging.py` (slow) builds the wheel and sdist once, then checks:
+  - the wheel: 12 piece SVGs, both icons and `py.typed`; no `__pycache__`, tests or docs;
+    every requirement is behind an extra, and `gui` requires PySide6-Essentials;
+  - the sdist: README, CHANGELOG, LICENSE, assets, docs images and tests;
+  - a core-only install into a fresh venv outside the repository, offline (`--no-index`).
+    The CLI, perft, UCI and the API all work, and `ferz gui` prints the install hint
+    (exit 3);
+  - a `[gui]` install into a fresh venv. Offscreen, it renders all 12 pieces, opens the
+    window, gets an engine reply and keeps the preferences in `XDG_CONFIG_HOME`. UCI still
+    works. The test skips if the package index is unreachable.
+- Verified by hand, outside the repository:
+  - `python -m build` (isolated): ferz-0.2.0 wheel (143 kB) and sdist (1.0 MB). Both pass
+    `twine check --strict`.
+  - `pipx install "ferz-0.2.0-py3-none-any.whl[gui]"` with `PIPX_HOME` and `PIPX_BIN_DIR` in a
+    temp directory. That copy ran on the real WSLg display (Wayland), played three moves
+    against the engine and rated them, and showed "ferz 0.2.0". I inspected the screenshot.
+  - Installing from the sdist in a clean venv pulls in nothing but ferz, and the packaged
+    assets load.
+- Bug found in that screenshot and fixed: "1 centipawns worse" is now "1 centipawn worse"
+  (regression test).
+- CI (`.github/workflows/ci.yml`):
+  - the GUI job also runs the Qt-free GUI unit tests and adds macOS;
+  - the build job installs Qt's runtime libraries and `.[dev,gui]`, builds, runs twine, and
+    runs the whole slow suite, which includes the isolated installs.
+  - **Hosted CI has never run** (no remote). The workflow was only checked to parse as YAML.
+- Results:
+  - fast suite: 672 passed, 25 skipped (31 s);
+  - slow suite: 24 passed (135 s);
+  - core-only venv (no PySide6): 425 passed, 10 skipped;
+  - ruff, ruff format and mypy --strict: clean.
 
-Hosted CI and Windows remain unverified until the repository has a remote (needs the owner's
-approval).
+### Definition of done (spec §31): status
+- Verified on Linux (WSLg, Wayland) with automated tests and visual checks:
+  - launch, resizable board and all 12 pieces;
+  - drag and click, legality from ferz, illegal moves rejected, castling, en passant and
+    promotion, colour choice, engine replies;
+  - non-blocking search, cancellation, stale results dropped, game termination;
+  - SAN history, review without changing the game;
+  - ratings from ferz's own searches, with mates, pending and completed states;
+  - the evaluation bar;
+  - settings and persistence;
+  - new game, undo, restart, resign, flip;
+  - CLI and UCI unchanged, a core install with no dependencies;
+  - tests, lint and types; package resources; distribution builds; an isolated GUI install;
+  - documentation.
+- Not verified: Windows, macOS, X11, high-DPI screens, screen readers, and hosted CI.
+
+### Next (optional)
+- Push to a remote (needs the owner's approval) and let CI run on Linux, Windows and macOS.
+- Deferred features (spec §30): PGN import/export, saved games, more themes, standalone
+  executables.
 
 ## Phase I — engine (complete)
 All required phases (0–8) are complete for version 0.1.0. The package is built and verified

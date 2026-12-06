@@ -17,7 +17,7 @@ For any GUI work, read `docs/GUI_DESIGN.md` (visual references in `docs/referenc
 .venv/bin/python -m pip install -e ".[dev,gui]" # dev install (drop ,gui for engine-only)
 .venv/bin/ferz gui                                # desktop app (WSLg works out of the box)
 .venv/bin/python -m pytest                        # fast suite (~30 s); slow tests are skipped
-.venv/bin/python -m pytest -m slow                # deep perft + wheel install test (~4 min)
+.venv/bin/python -m pytest -m slow                # deep perft + isolated core/GUI installs (~7 min)
 .venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
 .venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .
 .venv/bin/python -m mypy

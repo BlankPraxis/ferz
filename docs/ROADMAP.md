@@ -28,7 +28,7 @@ Design: `docs/GUI_DESIGN.md`; architecture: `docs/GUI_ARCHITECTURE.md`.
 | 13. Analysis | move classification (CPL + mate-aware), scheduling, annotations, eval bar, move review | ratings come from real searches; both colours consistent; mates handled; gameplay not slowed noticeably | done |
 | 14. Settings | settings dialog, engine/search/analysis/clock options, persistence, restore defaults | settings validated, applied, and persisted; changes never corrupt a running game | done |
 | 15. Polish | layout/theme refinement, animations, screenshots, profiling, usability fixes | coherent, responsive UI; remaining unverified platform aspects reported | done |
-| 16. Release prep | packaging of assets, isolated installs, CI jobs, docs, version 0.2.0 | core-only and GUI installs verified outside the repo; distributions pass twine | |
+| 16. Release prep | packaging of assets, isolated installs, CI jobs, docs, version 0.2.0 | core-only and GUI installs verified outside the repo; distributions pass twine | done |
 
 ## Stretch goals (not required for 0.1.0)
 - Match harness: done (`benchmarks/match.py`, variants within one code base). Still open:

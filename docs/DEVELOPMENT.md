@@ -38,7 +38,7 @@ All commands below use `.venv/bin/python`; substitute `.venv\Scripts\python` on 
 ## Checks
 ```bash
 .venv/bin/python -m pytest                     # fast suite (~1 min)
-.venv/bin/python -m pytest -m slow             # deep perft and long searches
+.venv/bin/python -m pytest -m slow             # deep perft, long searches, isolated installs
 .venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
 .venv/bin/python -m ruff check .
 .venv/bin/python -m ruff format --check .
@@ -48,7 +48,9 @@ All commands below use `.venv/bin/python`; substitute `.venv\Scripts\python` on 
 ## Test layout
 - `tests/unit` — isolated modules (bitboards, FEN, moves, attacks, hashing, eval, TT, limits).
 - `tests/perft` — perft on reference positions (shallow by default, deep with `-m slow`).
-- `tests/integration` — API, search tactics, UCI subprocess tests, CLI entry points.
+- `tests/integration` — API, search tactics, UCI subprocess tests, CLI entry points, and
+  (slow) packaging: wheel and sdist contents, a core-only install and a `[gui]` install into
+  fresh virtual environments outside the repository.
 - `tests/regression` — one test per significant bug found, named after the bug.
 - `tests/gui` — desktop application tests on Qt's offscreen platform. They are skipped
   automatically when PySide6 is not installed. Set `FERZ_GUI_TEST_PLATFORM=wayland` to watch

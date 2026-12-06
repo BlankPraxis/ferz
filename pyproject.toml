@@ -35,6 +35,7 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "build>=1.2",
+    "hatchling>=1.27",  # tests/integration/test_packaging.py builds with --no-isolation
     "twine>=5",
     "chess>=1.10",
 ]
@@ -51,7 +52,7 @@ ferz = "ferz.cli:main"
 path = "src/ferz/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["src/ferz", "tests", "benchmarks", "tools", "docs", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/ferz", "tests", "benchmarks", "tools", "docs", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ferz"]

@@ -233,9 +233,9 @@ are statistically inconclusive at the game counts run so far.
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"       # Windows: .venv\Scripts\python
-.venv/bin/python -m pytest                        # fast suite
-.venv/bin/python -m pytest -m slow                # deep perft (several minutes)
+.venv/bin/python -m pip install -e ".[dev,gui]"   # Windows: .venv\Scripts\python; drop ,gui for engine-only
+.venv/bin/python -m pytest                        # fast suite (GUI tests skip without PySide6)
+.venv/bin/python -m pytest -m slow                # deep perft + isolated wheel installs (several minutes)
 .venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
 .venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .
 .venv/bin/python -m mypy                          # strict mode
@@ -256,8 +256,13 @@ Building distributions:
 
 ```bash
 .venv/bin/python -m build
-.venv/bin/python -m twine check dist/*
+.venv/bin/python -m twine check --strict dist/*
 ```
+
+The slow suite builds both distributions and installs them into fresh virtual environments
+outside the repository: one core-only (offline, no dependencies) and one with the `gui` extra
+(needs PySide6 from the package index or pip's cache, and is skipped when it is unreachable).
+The release history is in [CHANGELOG.md](CHANGELOG.md).
 
 See `docs/DEVELOPMENT.md` for details, `docs/ROADMAP.md` for planned work and
 `docs/PROGRESS.md` for the current state. python-chess is used **only in tests**, as a
