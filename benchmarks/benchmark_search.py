@@ -54,6 +54,28 @@ def ablation(depth: int) -> None:
         print(f"{label:<28}{total_nodes:>12,}{total_time:>10.2f}{nps:>9,.0f}  {' '.join(moves)}")
 
 
+def fixed_depth(depth: int, repeat: int) -> None:
+    print(f"Full engine, fixed depth {depth}, best of {repeat} runs per position")
+    print(f"{'position':<12}{'nodes':>10}{'time (s)':>10}{'nps':>9}  best")
+    total_nodes = 0
+    total_time = 0.0
+    for name, fen in BENCH_POSITIONS:
+        best_time = float("inf")
+        result = None
+        for _ in range(repeat):
+            searcher = Searcher(TranspositionTable(16), SearchConfig())
+            result = searcher.run(Position(fen), SearchLimits(depth=depth))
+            best_time = min(best_time, result.time)
+        assert result is not None
+        total_nodes += result.nodes
+        total_time += best_time
+        print(
+            f"{name:<12}{result.nodes:>10,}{best_time:>10.2f}{result.nodes / best_time:>9,.0f}"
+            f"  {result.best_move}"
+        )
+    print(f"{'total':<12}{total_nodes:>10,}{total_time:>10.2f}{total_nodes / total_time:>9,.0f}")
+
+
 def fixed_time(movetime_ms: int) -> None:
     print(f"Full engine, {movetime_ms} ms per position")
     print(f"{'position':<12}{'depth':>6}{'seldepth':>9}{'nodes':>10}{'nps':>9}  best  score")
@@ -74,6 +96,9 @@ def main() -> None:
     sub = parser.add_subparsers(dest="mode", required=True)
     p_ab = sub.add_parser("ablation")
     p_ab.add_argument("--depth", type=int, default=4)
+    p_fd = sub.add_parser("fixed-depth")
+    p_fd.add_argument("--depth", type=int, default=6)
+    p_fd.add_argument("--repeat", type=int, default=2)
     p_ft = sub.add_parser("fixed-time")
     p_ft.add_argument("--movetime", type=int, default=2000)
     args = parser.parse_args()
@@ -81,6 +106,8 @@ def main() -> None:
     print()
     if args.mode == "ablation":
         ablation(args.depth)
+    elif args.mode == "fixed-depth":
+        fixed_depth(args.depth, args.repeat)
     else:
         fixed_time(args.movetime)
 

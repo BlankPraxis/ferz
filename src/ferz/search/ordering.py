@@ -14,7 +14,7 @@ from ferz.core.attacks import (
 )
 from ferz.core.constants import BISHOP, KING, KNIGHT, PAWN, QUEEN, ROOK, WHITE
 from ferz.core.move import FLAG_CASTLE, FLAG_EN_PASSANT
-from ferz.core.movegen import attackers_to
+from ferz.core.movegen import all_attackers_to
 from ferz.core.position import Position
 
 SEE_VALUES: Final = (0, 100, 320, 330, 500, 900, 20000)
@@ -49,7 +49,7 @@ def see_ge(pos: Position, move: int, threshold: int = 0) -> bool:
     occupied = (pos.occ[0] | pos.occ[1]) ^ (1 << frm) ^ (1 << to)
     if flag == FLAG_EN_PASSANT:
         occupied ^= 1 << (to - 8 if us == WHITE else to + 8)
-    attackers = (attackers_to(bb, to, 0, occupied) | attackers_to(bb, to, 1, occupied)) & occupied
+    attackers = all_attackers_to(bb, to, occupied) & occupied
     diagonal = bb[BISHOP] | bb[BISHOP | 8] | bb[QUEEN] | bb[QUEEN | 8]
     orthogonal = bb[ROOK] | bb[ROOK | 8] | bb[QUEEN] | bb[QUEEN | 8]
     side = us

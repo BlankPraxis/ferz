@@ -76,6 +76,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "PERF", "PL"]
 ignore = [
     "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PLR0914", "PLR0917",
     "PLW0603",  # module-level caches are intentional in a few places
+    "PLR1730",  # explicit `if a > b: b = a` is faster than max() in hot search code
     "N806",     # local aliases of module constants (e.g. KNIGHT_ATTACKS) are a deliberate speed idiom
     "SIM108",
     "PERF401",

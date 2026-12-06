@@ -58,6 +58,7 @@ _SCORE_KILLER_2: Final = 2_900_000
 _SCORE_QUIET: Final = 1_000_000  # + history (bounded to +-HISTORY_MAX)
 _SCORE_BAD_CAPTURE: Final = 100_000
 HISTORY_MAX: Final = 16384
+EVAL_CACHE_SIZE: Final = 1 << 16
 
 _RFP_MARGIN: Final = 85
 _FUTILITY_MARGIN: Final = (0, 140, 280)
@@ -150,10 +151,25 @@ class Searcher:
         self._next_check = 0
         self.root_moves: list[int] = []
         self._iter_best: tuple[int, int, list[int]] | None = None
+        # Static evaluations keyed by Zobrist hash (the side to move is part of the key).
+        self.eval_cache: dict[int, int] = {}
 
     def clear_heuristics(self) -> None:
         self.killers = [[0, 0] for _ in range(MAX_PLY + 2)]
         self.history = [[0] * 64 for _ in range(15)]
+        self.eval_cache = {}
+
+    def _static_eval(self, pos: Position) -> int:
+        """Evaluation through a bounded cache (cleared wholesale when full)."""
+        cache = self.eval_cache
+        key = pos.hash
+        value = cache.get(key)
+        if value is None:
+            value = self.evaluate(pos)
+            if len(cache) >= EVAL_CACHE_SIZE:
+                cache.clear()
+            cache[key] = value
+        return value
 
     # ------------------------------------------------------------------------ driver
 
@@ -432,15 +448,18 @@ class Searcher:
         if self.nodes >= self._next_check:
             self._checkpoint()
         self.pv_table[ply] = []
-        self.seldepth = max(self.seldepth, ply)
+        if ply > self.seldepth:
+            self.seldepth = ply
         pv_node = beta - alpha > 1
 
         # Draws by rule (the root is never scored as a draw so a move is always returned).
         if _is_draw(pos):
             return 0
         # Mate-distance pruning.
-        alpha = max(alpha, -MATE + ply)
-        beta = min(beta, MATE - ply - 1)
+        if alpha < -MATE + ply:
+            alpha = -MATE + ply
+        if beta > MATE - ply - 1:
+            beta = MATE - ply - 1
         if alpha >= beta:
             return alpha
         if ply >= MAX_PLY - 1:
@@ -466,7 +485,7 @@ class Searcher:
                     ):
                         return score
 
-        static_eval = -INF if in_check else self.evaluate(pos)
+        static_eval = -INF if in_check else self._static_eval(pos)
 
         if not pv_node and not in_check:
             # Reverse futility pruning: far above beta at shallow depth -> assume a cutoff.
@@ -544,7 +563,8 @@ class Searcher:
                     if pv_node:
                         reduction -= 1
                     reduction = min(reduction, new_depth - 1)
-                    reduction = max(reduction, 0)
+                    if reduction < 0:
+                        reduction = 0
                 score = -self._negamax(new_depth - reduction, -alpha - 1, -alpha, ply + 1, True)
                 if reduction and score > alpha:
                     score = -self._negamax(new_depth, -alpha - 1, -alpha, ply + 1, True)
@@ -583,38 +603,28 @@ class Searcher:
         self.nodes += 1
         if self.nodes >= self._next_check:
             self._checkpoint()
-        self.seldepth = max(self.seldepth, ply)
+        if ply > self.seldepth:
+            self.seldepth = ply
         self.pv_table[ply] = []
         if ply >= MAX_PLY - 1:
             return self.evaluate(pos)
 
-        in_check = pos.in_check()
-        if in_check:
+        if pos.in_check():
             moves = pos.gen_legal()
             if not moves:
                 return -MATE + ply
             best = -INF
-            stand_pat = -INF
             moves = self._order(moves, ply, 0)
         else:
-            stand_pat = self.evaluate(pos)
+            stand_pat = self._static_eval(pos)
             if stand_pat >= beta:
                 return stand_pat
-            alpha = max(alpha, stand_pat)
+            if stand_pat > alpha:
+                alpha = stand_pat
             best = stand_pat
-            moves = self._order(pos.gen_noisy(), ply, 0)
+            moves = self._noisy_moves(stand_pat, alpha)
 
-        board = pos.board
-        see_pruning = self.config.see_pruning
         for move in moves:
-            if not in_check:
-                # Delta pruning: even winning the piece outright cannot raise alpha.
-                if not (move >> 12) & 7:
-                    victim = board[(move >> 6) & 63] & 7 or PAWN  # empty target: en passant
-                    if stand_pat + SEE_VALUES[victim] + _DELTA_MARGIN <= alpha:
-                        continue
-                if see_pruning and not see_ge(pos, move, 0):
-                    continue
             pos.make(move)
             score = -self._qsearch(-beta, -alpha, ply + 1)
             pos.unmake()
@@ -625,6 +635,33 @@ class Searcher:
                     if score >= beta:
                         break
         return best
+
+    def _noisy_moves(self, stand_pat: int, alpha: int) -> list[int]:
+        """Captures and queen promotions for quiescence, pruned and ordered in one pass.
+
+        Delta pruning drops captures that cannot raise alpha even if the victim is won for
+        free; SEE pruning drops captures that lose material. SEE is only computed when the
+        attacker is worth more than the victim (otherwise the exchange cannot lose).
+        """
+        pos = self.pos
+        board = pos.board
+        see_pruning = self.config.see_pruning
+        threshold = alpha - stand_pat - _DELTA_MARGIN
+        keys = []
+        for move in pos.gen_noisy():
+            victim_value = SEE_VALUES[board[(move >> 6) & 63] & 7 or PAWN]  # empty: en passant
+            attacker_value = SEE_VALUES[board[move & 63] & 7]
+            if (move >> 12) & 7:
+                key = 9000 + victim_value
+            else:
+                if victim_value <= threshold:
+                    continue
+                if see_pruning and attacker_value > victim_value and not see_ge(pos, move, 0):
+                    continue
+                key = victim_value * 8 - attacker_value + 1000
+            keys.append(key << 17 | move)
+        keys.sort(reverse=True)
+        return [key & _MOVE_MASK for key in keys]
 
 
 def _is_draw(pos: Position) -> bool:

@@ -319,3 +319,14 @@ def _endgame_adjust(pos: Position, score: int) -> int:
         bonus = w.MOPUP_CENTER * _CENTER_DISTANCE[weak_king] + w.MOPUP_PROXIMITY * (14 - distance)
         return score + bonus if strong == WHITE else score - bonus
     return score
+
+
+def evaluate_material_pst(pos: Position) -> int:
+    """Cheap evaluation: incremental material + piece-square tables only (side to move).
+
+    Used as a baseline in strength comparisons and available to library users who want a fast,
+    simple evaluator.
+    """
+    phase = pos.phase if pos.phase < MAX_PHASE else MAX_PHASE
+    score = _div(pos.mg * phase + pos.eg * (MAX_PHASE - phase), MAX_PHASE)
+    return (score if pos.side == WHITE else -score) + w.TEMPO

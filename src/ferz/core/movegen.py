@@ -127,6 +127,27 @@ def attackers_to(bb: list[int], sq: int, by: int, occupied: int) -> int:
     )
 
 
+def all_attackers_to(bb: list[int], sq: int, occupied: int) -> int:
+    """Bitboard of pieces of both colours attacking ``sq`` given ``occupied``."""
+    return (
+        (KNIGHT_ATTACKS[sq] & (bb[KNIGHT] | bb[KNIGHT | 8]))
+        | (PAWN_ATTACKS[1][sq] & bb[PAWN])
+        | (PAWN_ATTACKS[0][sq] & bb[PAWN | 8])
+        | (KING_ATTACKS[sq] & (bb[KING] | bb[KING | 8]))
+        | (
+            BISHOP_TABLE[sq][occupied & BISHOP_MASK[sq]]
+            & (bb[BISHOP] | bb[QUEEN] | bb[BISHOP | 8] | bb[QUEEN | 8])
+        )
+        | (
+            (
+                ROOK_RANK_TABLE[sq][occupied & ROOK_RANK_MASK[sq]]
+                | ROOK_FILE_TABLE[sq][occupied & ROOK_FILE_MASK[sq]]
+            )
+            & (bb[ROOK] | bb[QUEEN] | bb[ROOK | 8] | bb[QUEEN | 8])
+        )
+    )
+
+
 def en_passant_is_legal(pos: Position, from_sq: int, ep_sq: int) -> bool:
     """Would the side to move's pawn on ``from_sq`` capturing en passant on ``ep_sq`` be legal?
 
