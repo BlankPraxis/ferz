@@ -1,0 +1,53 @@
+# CLAUDE.md — working notes for AI development sessions
+
+## Project
+**ferz** is a pure-Python (3.12+) UCI chess engine: bitboard board representation,
+fully legal move generation, handcrafted tapered evaluation, and an alpha-beta /
+PVS search with iterative deepening, quiescence and a transposition table. Zero
+runtime dependencies. Usable as a library (`import ferz`), a terminal program
+(`ferz play`) and a UCI engine (`ferz` / `ferz uci`).
+
+Start every session by reading `docs/PROGRESS.md` (current state + next steps),
+then `docs/ARCHITECTURE.md`. Decisions with rationale live in `docs/DECISIONS.md`.
+
+## Commands (Linux/macOS paths; on Windows use `.venv\Scripts\python`)
+```bash
+.venv/bin/python -m pip install -e ".[dev]"     # dev install
+.venv/bin/python -m pytest                        # fast suite (excludes nothing by marker; slow tests are opt-in)
+.venv/bin/python -m pytest -m slow                # deep perft / long searches
+.venv/bin/python -m pytest --cov=ferz --cov-report=term-missing
+.venv/bin/python -m ruff check . && .venv/bin/python -m ruff format --check .
+.venv/bin/python -m mypy
+.venv/bin/python benchmarks/benchmark_movegen.py  # see docs/BENCHMARKS.md
+.venv/bin/python -m build && .venv/bin/python -m twine check dist/*
+```
+Slow tests are marked `@pytest.mark.slow` and are deselected by default via `conftest.py`.
+
+## Architecture conventions
+- Squares: a1=0, b1=1, …, h1=7, a8=56, h8=63 (little-endian rank-file).
+- Pieces: `piece = piece_type | (color << 3)`; types PAWN=1…KING=6; WHITE=0, BLACK=1; empty=0.
+- Moves are plain `int`s: `from | to<<6 | promo<<12 | flag<<15` (see `core/move.py`).
+- Bitboards are Python ints that must stay within 64 bits — mask with `FULL` after any `<<`
+  that could overflow, and never `~x` without `& FULL`.
+- Scores are centipawns **relative to the side to move**. Mate scores are `MATE - ply`.
+- Two API tiers on `Position`: fast internal methods (`make`, `unmake`, `gen_legal`, int moves,
+  no validation) and public methods (`push_uci`, `pop`, `legal_moves`, strings, validated).
+- `ferz.core` must not import from `ferz.search`, `ferz.protocols` or `ferz.cli`.
+  It imports only the pure data module `ferz.evaluation.psqt` (incremental PST accumulators).
+- Runtime code must never import `chess` (python-chess); it is a test-only oracle.
+
+## Coding standards
+- Full type annotations; `mypy --strict` and `ruff` must pass.
+- Hot paths (movegen, make/unmake, search, eval) favour local-variable aliasing and inlined
+  bit tricks over helper calls. Keep such code commented; do not "clean it up" into
+  abstractions without benchmarking (`docs/BENCHMARKS.md`).
+- No placeholders in finished features. No fabricated benchmark numbers.
+
+## Rules for modifying systems
+- Any change to movegen / make / unmake / hashing: run perft + differential tests
+  (`tests/perft`, `tests/unit/test_differential.py`) before committing.
+- Any search/eval change: run the tactical suite (`tests/integration/test_search_tactics.py`)
+  and record a benchmark in `docs/BENCHMARKS.md` if performance-relevant.
+- Bug fixes come with a regression test in `tests/regression/`.
+- Update `docs/PROGRESS.md` at the end of each work session.
+- Never publish to PyPI or push to a remote without explicit approval.

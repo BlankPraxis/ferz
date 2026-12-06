@@ -1,0 +1,97 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ferz"
+dynamic = ["version"]
+description = "A pure-Python chess engine with bitboard move generation, alpha-beta search and UCI support."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "praxis" }]
+keywords = ["chess", "chess-engine", "uci", "alpha-beta", "bitboard"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Games/Entertainment :: Board Games",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "build>=1.2",
+    "twine>=5",
+    "chess>=1.10",
+]
+
+[project.scripts]
+ferz = "ferz.cli:main"
+
+[tool.hatch.version]
+path = "src/ferz/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/ferz", "tests", "benchmarks", "docs", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ferz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "slow: expensive tests (deep perft, long searches); run with -m slow",
+]
+
+[tool.coverage.run]
+source = ["ferz"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "benchmarks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "PERF", "PL"]
+ignore = [
+    "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR2004", "PLR0914", "PLR0917",
+    "PLW0603",  # module-level caches are intentional in a few places
+    "N806",     # local aliases of module constants (e.g. KNIGHT_ATTACKS) are a deliberate speed idiom
+    "SIM108",
+    "PERF401",
+    "RUF022",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLC0415", "N802"]
+"benchmarks/**" = ["T201", "PLC0415"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["src/ferz", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["chess", "chess.*"]
+ignore_missing_imports = true
